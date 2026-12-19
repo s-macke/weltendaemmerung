@@ -92,9 +92,9 @@ L1003:                          ; Handle unit type marker ($8X)
         JSR sub_1781            ; Advance placement pointer
         JMP loc_0FB7
 
-; The placement stream terminator is $FF. The record walkers test for
-; zero at offset 4, so this write leaves a nonzero pseudo-record after
-; the 292 real records and does not reliably terminate those walks.
+; $F9/$FA now points to $6678, just beyond the 292 records.
+; The placement marker in A is $FF, but $20C0 and $20D3 stop on zero.
+; The store at $1014 makes both loops write past the list at $667B.
 L1012:
         LDY #$04
         STA ($F9),Y             ; A is still $FF. Write $FF to $667C, outside the save.

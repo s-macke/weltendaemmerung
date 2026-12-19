@@ -41,7 +41,8 @@
 ; CURSOR MOVEMENT
 ; ---------------
 ; Sprite 0 position (VIC_SP0X/Y) is cursor position on screen.
-; Movement is 8 pixels per step (one character cell).
+; Each step is one cell. Sprite X changes by 9 pixels between $FE and
+; $107 at the high-bit boundary. Other steps change X or Y by 8 pixels.
 ; Boundary checks trigger map scrolling at screen edges.
 ;
 ; =============================================================================
@@ -148,7 +149,7 @@ L08E8:
 ; -----------------------------------------------------------------------------
 L08ED:
         PHA                   ; Save joystick state
-        JSR sub_0AD5          ; Update map position for up movement
+        JSR sub_0AD5          ; Validate and charge before the top scroll check
         LDA VIC_SP0Y          ; Get cursor Y position
         CMP #$38              ; At top screen edge?
         BEQ L0969             ; Yes, scroll map up
@@ -178,7 +179,7 @@ L090B:
 ; -----------------------------------------------------------------------------
 L0911:
         PHA                   ; Save joystick state
-        JSR sub_0AEB          ; Update map position for down movement
+        JSR sub_0AEB          ; Validate and charge before the bottom scroll check
         LDA VIC_SP0Y          ; Get cursor Y position
         CMP #$C8              ; At bottom screen edge?
         BEQ L090B             ; Yes, scroll map down

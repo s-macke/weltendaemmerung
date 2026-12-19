@@ -9,7 +9,7 @@ All ranges below include both endpoints. The [archived PRG](../disassembly/archi
 | `$080D–$23D7` | 7,115 | Machine code and embedded data, including the compressed map |
 | `$4FF0–$4FFF` | 16 | Dailor count, unused byte, 13 gate flags and completed rounds |
 | `$5000–$5C7F` | 3,200 | 80 × 40 cells, one visible terrain or unit code per cell |
-| `$5C80–$5F9F` | 800 | Gap included in disk saves |
+| `$5C80–$5F9F` | 800 | Gap included in disk saves. The [bottom-edge bug](original_bugs.md#losing-movement-points-at-the-top-or-bottom-edge) reads its first 80 bytes as terrain |
 | `$5FA0–$6677` | 1,752 | 292 six-byte unit records |
 | `$6678` | 1 | Extra byte included in disk saves |
 | `$C000–$C3E7` | 1,000 | 40 × 25 text screen |
@@ -21,7 +21,7 @@ All ranges below include both endpoints. The [archived PRG](../disassembly/archi
 
 The CPU sees different data at the same address depending on `$01`. With `$31`, character ROM is visible at `$D000` and RAM is accessible at `$E000`. With `$37`, the CPU reads KERNAL ROM at `$E000`. The VIC-II still reads character patterns in RAM. This distinction matters for both [startup](title_screen.md) and [combat damage](attack.md#damage-calculation).
 
-See [variables](variables.md) for individual fields and [save format](save_format.md) for the exact disk offsets and the record-walker overrun.
+See [variables](variables.md) for individual fields and [save format](save_format.md) for the exact disk offsets. The [unit reset overrun](original_bugs.md#writes-past-the-last-unit-record) touches RAM beyond the saved range, including `$667B` and `$667C` on a new game.
 
 ## Original binary offsets
 

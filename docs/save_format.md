@@ -17,6 +17,8 @@ The game saves between complete rounds. After Dailor's gate phase it restores mo
 
 The payload alone is `$6679 - $4FF0 = $1689` (5,769 bytes). VICE produced a file with this header and a payload matching the memory dump byte for byte. Preserve the gap and trailing byte when round-tripping an existing save. Their values need not be zero.
 
+The first 80 bytes of the gap (`$5C80–$5CCF`) can affect play. The [southern boundary bug](original_bugs.md#losing-movement-points-at-the-top-or-bottom-edge) reads them as terrain when a unit tries to step below row 39. The map still contains exactly 40 rows.
+
 ### Game state variables
 
 | Address | Meaning |
@@ -38,7 +40,7 @@ Read exactly **292** records starting at file offset 4,018. Record `i` is at `40
 
 The placement stream ends with `$FF`. At `$1003`, `CMP #$FF` leaves A unchanged. The branch to `$1012` sets Y to 4 and stores **`$FF` at `$667C`**, four bytes past the first unused record address `$6678`. This write lies outside the file.
 
-The loops at `$20C0` and `$20D3` instead stop at a **zero** in field 4. On a fresh game they can continue past the records. In VICE, resetting attacks wrote `$01` to `$667B` and restoring movement wrote `$FF` there. Loading the file leaves `$667C` untouched. A reader should use the fixed record count.
+The loops at `$20C0` and `$20D3` instead stop at a **zero** in field 4. On a fresh game they continue past the records. In VICE, resetting attacks wrote `$01` to `$667B` and restoring movement wrote `$FF` there. Loading the file leaves `$667C` untouched. A reader should use the fixed record count. See the [reset trace](original_bugs.md#writes-past-the-last-unit-record).
 
 ## Filename and I/O
 

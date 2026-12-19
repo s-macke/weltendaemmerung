@@ -6,6 +6,7 @@ Dirk Meier's 1987 C64 strategy game for two commanders. The project includes the
 
 - The [archive and module index](disassembly/archive/CLAUDE.md) lists the 17 annotated modules. The archive listing comes from [the disassembler](tools/c64_disasm.py). Keep the original PRG and byte dumps intact.
 - [Verification](docs/verification.md) explains how to check both listings, regenerate assets and compare the rules with ROM and VICE runs.
+- [Original C64 bugs](docs/original_bugs.md) documents movement costs at the map boundaries and writes past the unit list. Keep the browser's bounds checks and count-based resets.
 - [Memory layout](docs/memory_layout.md), [variables](docs/variables.md) and [disk saves](docs/save_format.md) document the address ranges and field reuse.
 - [Startup](docs/title_screen.md), [screen and cursor](docs/screen_display.md) and [program flow](docs/program_flow.md) cover the C64 input, IRQs and phases.
 - [Map](docs/map.md) and [units](docs/units.md) describe all 3,200 cells, 38 custom glyphs and 292 initial records. [Map data extraction](tools/extract_map_data.py) produces the two generated TypeScript files. [Map rendering](tools/extract_map.py) uses the same decoder.

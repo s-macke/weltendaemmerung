@@ -329,6 +329,8 @@ sub_1BDC:
         JMP loc_1B2E
 
 L1BEA:
+        ; Refuse the scroll. At the top or bottom, a selected unit may
+        ; already have paid at $0B0C. This path leaves that deduction in place.
         LDA #$01
         STA $0353               ; MOVE_FLAG (movement flag)
         RTS

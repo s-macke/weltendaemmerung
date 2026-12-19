@@ -87,7 +87,9 @@ sub_0ABB:
 ; -----------------------------------------------------------------------------
 ; sub_0AD5 - Validate a selected unit's step north
 ; -----------------------------------------------------------------------------
-; Decrement map Y, held as a row number in register X.
+; At map Y=0, DEX produces 0 and the DEX in $0F82 wraps it to $FF.
+; $0B10 then reads $9FB0 + map X. If that byte permits entry, $0B01
+; charges the unit before $1BDC refuses to scroll. See docs/original_bugs.md.
 ; If movement blocked, returns to input handler at loc_095D.
 ; -----------------------------------------------------------------------------
 sub_0AD5:
@@ -105,7 +107,9 @@ sub_0AD5:
 ; -----------------------------------------------------------------------------
 ; sub_0AEB - Validate a selected unit's step south
 ; -----------------------------------------------------------------------------
-; Increment map Y, held as a row number in register X.
+; At map Y=39, INX followed by the DEX in $0F82 produces row 40.
+; $0B10 reads $5C80 + map X in the saved gap. As above, the unit can
+; lose points before $1BF0 refuses to scroll.
 ; If movement blocked, returns to input handler at loc_0985.
 ; -----------------------------------------------------------------------------
 sub_0AEB:

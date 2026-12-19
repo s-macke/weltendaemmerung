@@ -62,6 +62,16 @@ python3 -B tools/verify_vice.py --inspect /tmp/welt-vice
 
 The monitor prepares controlled positions in RAM to isolate each rule. It injects direction and fire values just after the joystick poll. The 15-round run starts with the normal counter and fires on a corner each time. The disk test puts recognizable bytes into the [saved gap and trailing byte](save_format.md). It compares the extracted file and fresh load with that run's own pre-save memory. Unused RAM can differ across runs.
 
+### Checking the original bugs
+
+- The `phases` scenario checks the [writes past the last unit](original_bugs.md#writes-past-the-last-unit-record). In the dumps starting at `$6672`, inspect offsets 9 and 10 for `$667B` and `$667C`.
+- The [top-edge example](original_bugs.md#how-to-reproduce-it) is a separate manual check. The automated `edge` scenario tests Dailor's **western victory**. For the top-edge check, use the VICE monitor commands below before and after each step. The first line reads the Bloodsucker's record. The second reads the two off-map bytes for columns 73 and 74.
+
+```text
+m 63a8 63ad
+m 9ff9 9ffa
+```
+
 ## Browser tests
 
 See [the porting guide](../PORTING.md#run-and-test) for dependency installation. With Chromium installed, run the following.

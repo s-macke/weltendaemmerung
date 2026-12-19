@@ -81,10 +81,12 @@ flowchart TD
     B -->|Yes| D{Points left?}
     D -->|No| E[Drop selection]
     D -->|Yes| F[Restore terrain at source]
-    F --> G{Destination allowed?}
+    F --> G{Entry test passes?}
     G -->|No| H[Put unit back at source]
     G -->|Yes| I[Deduct source cost and clamp to zero]
-    I --> J[Update position and save destination terrain]
+    I --> N{Trying to cross the top or bottom map edge?}
+    N -->|Yes| O[Stay in place without a refund]
+    N -->|No| J[Update position and save destination terrain]
     J --> K{Dailor at x = 0?}
     K -->|Yes| L[Dailor wins]
     K -->|No| M[Refresh status]
@@ -109,10 +111,10 @@ flowchart TD
 
 The loop tests up, down, left, then right. When moving a unit it stops after the first direction, so a unit moves orthogonally. A free cursor can continue to a second direction on the same poll. At an edge of the 38 × 19 viewport, the scroll routines bound the offsets to X = 0–42 and Y = 0–21.
 
-The horizontal validators explicitly reject columns outside 0–79. The vertical validators compute a neighboring row before the scroll routine checks the limit. The web port bounds both axes before looking up terrain.
+The horizontal validators explicitly reject columns outside 0–79. At the top and bottom, the C64 tests a byte outside the map before the scroll routine checks the limit. If the byte passes the entry test, the unit **loses points without moving**. See the [edge traces and reproduction steps](original_bugs.md#losing-movement-points-at-the-top-or-bottom-edge). The web port bounds both axes before looking up terrain.
 
 ## Movement reset mechanics
 
-Ending Dailor's movement and ending Eldoin's attack each call `$20D3`. It writes one to field 3 for all records. During the attack phase this byte means **attacks remaining**. `$1445` clears the attacker's byte on a successful attack. After Dailor's gate phase `$20C0` copies field 4 back into field 3, ready for the next round. See [phase sequence](program_flow.md#phase-sequence) and the [original loop limit](save_format.md#why-there-is-no-reliable-terminator).
+Ending Dailor's movement and ending Eldoin's attack each call `$20D3`. It writes one to field 3 for all records. During the attack phase this byte means **attacks remaining**. `$1445` clears the attacker's byte on a successful attack. After Dailor's gate phase `$20C0` copies field 4 back into field 3, ready for the next round. See the [phase sequence](program_flow.md#phase-sequence) and the [writes past the last record](original_bugs.md#writes-past-the-last-unit-record).
 
 The [web pathfinder](../web/src/game/MovementSystem.ts) applies the same entry test and source cost to each orthogonal step. Its reachability search stops at zero points. The port tracks the attack allowance separately.

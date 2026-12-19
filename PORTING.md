@@ -37,6 +37,8 @@ Vite builds the [HTML shell](web/index.html) and strict TypeScript under [web/sr
 
 The browser uses ordinary integers. C64 table values written in packed BCD are converted to their decimal values. The port omits SID audio and disk saves. Starting a new game resets the terrain, counters and bonus sequence. The C64 can retain modified operands if restarted without reloading the PRG.
 
+The browser deliberately avoids two [original C64 bugs](docs/original_bugs.md). It rejects off-map steps before charging movement and limits phase resets to the units in `GameState.units`.
+
 ## Source Documentation Reference
 
 | Topic                             | Documentation                                            |
@@ -50,6 +52,7 @@ The browser uses ordinary integers. C64 table values written in packed BCD are c
 | Screen layout, phase display      | [docs/screen_display.md](docs/screen_display.md)         |
 | Map structure, terrain types      | [docs/map.md](docs/map.md)                               |
 | Memory layout, data structures    | [docs/memory_layout.md](docs/memory_layout.md)           |
+| Original bugs and reproduction    | [docs/original_bugs.md](docs/original_bugs.md)           |
 | Title screen, startup sequence    | [docs/title_screen.md](docs/title_screen.md)             |
 
 ## Data extraction

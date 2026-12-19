@@ -31,6 +31,10 @@ mapY = cursorY - 1
 
 Cursor X/Y at `$034B–$034C` run from 1–80 and 1–40. Scroll offsets at `$0340–$0341` run from 0–42 and 0–21 during play. With zero scroll the initial cursor is over the Eldoin commander at map `(19,12)`. The browser uses a wider **40 × 19** viewport and zero-based map positions.
 
+### One-pixel cursor shift
+
+The [horizontal input handlers](../disassembly/$0885-$0A6F_main_loop_input.asm) normally change sprite X by eight pixels. Between screen columns 29 and 30, `$0991` switches from `$0FE` to `$107` and `$0949` reverses the transition. That step is **nine pixels**. The cursor sits one pixel farther right from column 30 onward. The conversion above still gives adjacent columns, so no tile is skipped.
+
 ## Status area
 
 [`$1D0E`](../disassembly/$1A3F-$1E8A_utilities_render.asm) prints the player and phase, such as `ELDOIN BEWEGUNGSPHASE`. [`$1EE2`](../disassembly/$1E8B-$2012_display_terrain.asm) uses the action index and the table at `$1D39` for the name. An eligible gate location with a visible code other than `TOR` gets a `(TOR)` suffix, including when a unit covers it. `$1FAB` prints the stats for a unit.

@@ -139,7 +139,8 @@ The web port uses regular integer arithmetic and the 256 derived bonuses for KER
 
 #### Additional Systems
 
-- [docs/save_format.md](docs/save_format.md) covers the 5,771-byte disk file and the original unit-list overrun.
+- [Bugs in the original C64 game](docs/original_bugs.md) explains how to reproduce lost movement points at the map edges and writes beyond the unit list. The web port avoids both.
+- [docs/save_format.md](docs/save_format.md) covers the 5,771-byte disk file and its record boundaries.
 - [docs/program_flow.md](docs/program_flow.md) - Turn structure, state machine, cursor handling
 - [docs/title_screen.md](docs/title_screen.md) - Startup sequence, menu system
 - [docs/screen_display.md](docs/screen_display.md) - Screen layout, phase-specific display

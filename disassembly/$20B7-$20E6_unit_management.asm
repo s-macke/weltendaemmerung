@@ -20,9 +20,11 @@
 ; =============================================================================
 
 ; -----------------------------------------------------------------------------
-; Both walkers stop when byte 4 is zero. $1012 writes $FF at $667C,
-; so on a new game they also write byte 3 of a spurious record at $667B.
-; Parse the 292 records at $5FA0-$6677 by count when reading a save.
+; Both loops stop when offset 4 is zero. At new-game setup $1014 writes
+; $FF to $667C, so both loops treat $6678 as another record and write
+; offset 3 at $667B. They next test $6682 and continue if it is nonzero.
+; The save ends at $6678. Read exactly 292 records at $5FA0-$6677.
+; See docs/original_bugs.md for the observed memory changes.
 ;
 ; sub_20B7 - Advance Unit Pointer
 ; -----------------------------------------------------------------------------
