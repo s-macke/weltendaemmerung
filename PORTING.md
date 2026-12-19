@@ -1,39 +1,41 @@
-# Weltendämmerung Web Port
+# Weltendämmerung web port
 
-A comprehensive guide for porting the C64 game "Weltendämmerung" (Twilight of the Worlds) to a modern web application.
+The English browser version follows the rules of the archived C64 program. Two people share one device. See the [player manual](manual/manual.md) for controls and the [original brief](README.md#web-port) for the scope.
 
-## Overview
+## Run and test
 
-**Original:** Commodore 64 turn-based fantasy strategy game
-**Target:** Modern web application using Vite, TypeScript, and Tailwind CSS
-**Visual Style:** Retro-modern (C64 aesthetics with crisp rendering and smooth animations)
+Use the Node.js version supported by the locked Vite package. From the repository root, run the following commands.
 
-### Game Summary
+```sh
+npm --prefix web ci
+npm --prefix web run dev
+```
 
-Weltendämmerung is a two-player strategy game where:
-- **Eldoin** (Player 1, western faction) defends against invasion
-- **Dailor** (Player 2, eastern faction) attacks to conquer
+Vite prints the local URL. For a production build and the Playwright suite, run the following from `web/`.
 
-The game features 292 units across 16 types on an 80x40 tile map, with three distinct victory conditions creating asymmetric gameplay.
+```sh
+npm run build
+npx playwright install chromium
+npm test
+```
 
----
+Playwright starts Vite on `127.0.0.1:5174`. To use a compatible local Chromium binary, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to its path. The [verification guide](docs/verification.md) also covers testing the C64 transcription and generated data.
 
-## Technology Stack
+## Architecture
 
-| Component  | Technology                          |
-|------------|-------------------------------------|
-| Build Tool | Vite                                |
-| Language   | TypeScript (strict mode)            |
-| Styling    | Tailwind CSS                        |
-| Rendering  | HTML5 Canvas (map/units) + DOM (UI) |
-| State      | TypeScript classes                  |
+Vite builds the [HTML shell](web/index.html) and strict TypeScript under [web/src/](web/src/). Tailwind CSS and the individual screen styles provide the interface. The map uses an HTML canvas with smoothing disabled. The header, status bar, title and victory screens are DOM elements.
 
-### Excluded Features (per requirements)
-- Sound/music (no SID emulation)
-- Save/load game functionality
-- BCD arithmetic (use regular numbers)
+| Area         | Source                                                   | Responsibility                                                                           |
+|--------------|----------------------------------------------------------|------------------------------------------------------------------------------------------|
+| Main loop    | [main.ts](web/src/main.ts)                               | Load 38 tiles, show the title, handle input, render and report victories                 |
+| Game data    | [data/](web/src/data/)                                   | Original terrain, placements, gate sites, stats, movement costs and damage bonuses       |
+| Types        | [types/game.ts](web/src/types/game.ts)                   | Coordinates, player, phase, terrain and unit fields                                      |
+| State        | [GameState.ts](web/src/game/GameState.ts)                | Living units, current terrain, gate and wall changes, player, phase, counters and winner |
+| Rules        | [game/](web/src/game/)                                   | Movement, combat, gate actions, phase transitions and victory                            |
+| Map overlays | [CursorRenderer.ts](web/src/rendering/CursorRenderer.ts) | Selection, routes, range, legal targets and gates                                        |
+| Screens      | [screens/](web/src/screens/)                             | Title, game header, status and victory presentation                                      |
 
----
+The browser uses ordinary integers. C64 table values written in packed BCD are converted to their decimal values. The port omits SID audio and disk saves. Starting a new game resets the terrain, counters and bonus sequence. The C64 can retain modified operands if restarted without reloading the PRG.
 
 ## Source Documentation Reference
 
@@ -50,681 +52,105 @@ The game features 292 units across 16 types on an 80x40 tile map, with three dis
 | Memory layout, data structures    | [docs/memory_layout.md](docs/memory_layout.md)           |
 | Title screen, startup sequence    | [docs/title_screen.md](docs/title_screen.md)             |
 
----
+## Data extraction
 
-## Project Structure
+Run `python3 tools/extract_map_data.py` at the repository root to regenerate [map.ts](web/src/data/map.ts) and [initialUnits.ts](web/src/data/initialUnits.ts). [extract_map.py](tools/extract_map.py) uses the same decoder for the [terrain](assets/map.png) and [starting positions](assets/map_with_units.png). [extract_tiles.py](tools/extract_tiles.py) writes PNGs into [assets/tiles/](assets/tiles/). The web copies live in [web/public/tiles/](web/public/tiles/).
 
-```
-web/
-├── index.html                    # Minimal shell (screens injected dynamically)
-├── package.json                  # Dependencies
-├── tsconfig.json                 # TypeScript config
-├── tailwind.config.js            # Tailwind + C64 colors
-├── vite.config.ts                # Build config
-├── public/
-│   └── tiles/                    # 38 PNG tiles (8x8 each)
-│       └── tile_00.png ... tile_37.png
-└── src/
-    ├── main.ts                   # Application entry
-    ├── types/
-    │   ├── index.ts              # Type exports
-    │   ├── units.ts              # Unit interfaces
-    │   ├── terrain.ts            # Terrain types
-    │   └── game.ts               # Game state types
-    ├── data/
-    │   ├── units.ts              # Unit statistics table
-    │   ├── terrain.ts            # Terrain costs
-    │   ├── map.ts                # 80x40 map data (auto-generated)
-    │   ├── initialUnits.ts       # 292 units placement (auto-generated)
-    │   └── gates.ts              # 13 gate positions
-    ├── game/
-    │   ├── index.ts              # Module exports
-    │   ├── GameState.ts          # Core state management
-    │   ├── TurnManager.ts        # 6-state turn machine
-    │   ├── MovementSystem.ts     # Movement validation & costs
-    │   ├── CombatSystem.ts       # Attack range, damage
-    │   ├── FortificationSystem.ts # Torphase logic
-    │   └── VictoryChecker.ts     # Win condition detection
-    ├── rendering/
-    │   ├── TileRenderer.ts       # Load/render 8x8 tiles
-    │   ├── MapRenderer.ts        # Viewport scrolling
-    │   ├── CursorRenderer.ts     # Phase-based cursors
-    │   └── UIRenderer.ts         # Status bar
-    ├── vite-env.d.ts             # TypeScript declaration for ?raw imports
-    ├── screens/
-    │   ├── index.ts              # Screen manager + exports
-    │   ├── shared.css            # Shared styles (CRT effects, animations)
-    │   ├── title/
-    │   │   ├── index.ts          # TitleScreen class
-    │   │   ├── template.html     # HTML template (Vite ?raw import)
-    │   │   └── style.css         # Title-specific styles
-    │   ├── game/
-    │   │   ├── index.ts          # GameChrome + StatusBar classes
-    │   │   ├── template.html     # Game screen template
-    │   │   └── style.css         # Game-specific styles
-    │   └── victory/
-    │       ├── index.ts          # VictoryScreen class
-    │       ├── template.html     # Victory screen template
-    │       └── style.css         # Victory-specific styles
-    ├── input/
-    │   └── [MouseController.ts]  # Click + edge scrolling (TODO)
-    └── utils/
-        └── colors.ts             # C64 palette
-```
+See [the memory layout](docs/memory_layout.md#original-binary-offsets) for the corresponding file offsets and C64 addresses.
 
----
+### Map and units
 
-## Data Extraction
+The [map stream](docs/map.md) expands to **80 × 40** cells. Each character in a map row identifies a terrain glyph. Keep the original codes available because the two straight walls have different siege rules.
 
-### Map Data
-The map is RLE-compressed in the original binary at offset `$1788`. Use the extraction script:
+| Char | Hex Code  | Terrain                              |
+|------|-----------|--------------------------------------|
+| M    | 0x69      | Meadow (variant 1)                   |
+| m    | 0x6A      | Meadow (variant 2)                   |
+| R    | 0x6B      | River                                |
+| F    | 0x6C      | Forest                               |
+| E    | 0x6D      | ENDE corner (end phase)              |
+| S    | 0x6E      | Swamp                                |
+| G    | 0x6F      | Gate                                 |
+| X    | 0x70      | Mountains                            |
+| P    | 0x71      | Pavement                             |
+| W    | 0x72      | Wall (action 9)                      |
+| w    | 0x73      | Wall (action 10)                     |
+| 1-8  | 0x61–0x68 | UI frame elements and fortress walls |
 
-```bash
-python3 tools/extract_map_data.py
-```
+Use `GameState.getTerrainCode(pos)` when rendering current terrain and `getTerrainAt(pos)` for its category. These include changes to gates and walls. Draw living units over that layer. The C64 stores the visible glyph in the map and its underlying terrain in field 5. Separate layers preserve the same behavior when a unit moves or dies.
 
-This generates:
-- `web/src/data/map.ts` - 80x40 terrain grid as compact strings
-- `web/src/data/initialUnits.ts` - 292 unit positions
+All web coordinates and [unit records](docs/units.md) are zero-based. Subtract one from **both axes** of a C64 cursor or gate-table entry. A unit's owner follows its type. Types 0–6 are Eldoin (133 units), types 7–15 Dailor (159 units). The five Eldoin pieces starting in the eastern half remain Eldoin's. `y = 255` marks a destroyed unit. `$74 + type` is the C64 glyph and `22 + type` is the PNG index.
 
-#### Compact Map Format
+## Turn system
 
-The map data uses a compact string representation where each character represents one terrain tile:
+[TurnManager](web/src/game/TurnManager.ts) advances one [phase slot](docs/program_flow.md#phase-sequence) per press. The slot number is `phase * 2 + player + 1`.
 
-| Char | Hex Code | Terrain                               |
-|------|----------|---------------------------------------|
-| M    | 0x69     | Meadow (variant 1)                    |
-| m    | 0x6A     | Meadow (variant 2)                    |
-| R    | 0x6B     | River                                 |
-| F    | 0x6C     | Forest                                |
-| E    | 0x6D     | End (map boundary)                    |
-| S    | 0x6E     | Swamp                                 |
-| G    | 0x6F     | Gate                                  |
-| X    | 0x70     | Mountains                             |
-| P    | 0x71     | Pavement                              |
-| W    | 0x72     | Wall (variant 1)                      |
-| w    | 0x73     | Wall (variant 2)                      |
-| 1-8  | 0x61-68  | UI frame elements and fortress walls  |
+| Slot | Phase | Player | Transition                                                    |
+|-----:|-------|--------|---------------------------------------------------------------|
+| 1    | MOV   | Eldoin | Dailor moves                                                  |
+| 2    | MOV   | Dailor | Reset attack flags and start Eldoin's attack                  |
+| 3    | ATK   | Eldoin | Reset attack flags and start Dailor's attack                  |
+| 4    | ATK   | Dailor | Eldoin operates gates                                         |
+| 5    | FOR   | Eldoin | Dailor operates gates                                         |
+| 6    | FOR   | Dailor | Restore movement, increment `turnCounter` and check the limit |
 
-The generated file exports helper functions rather than raw arrays:
+The header uses `currentRound`, starting at 1. `turnCounter` tracks completed rounds, starting at 0 like `$4FFF`. Round 15 begins after 84 advances and ends after 90. The port proceeds directly into play between rounds, skipping the C64 disk prompt. Movement and `hasAttacked` are separate fields. The C64 reuses field 3 for both purposes.
 
-```typescript
-// Get terrain type for game logic (e.g., movement costs)
-export function getTerrainAt(x: number, y: number): TerrainType;
+## Movement system
 
-// Get C64 character code for rendering (distinguishes visual variants)
-export function getCharCodeAt(x: number, y: number): number;
-```
+[MovementSystem](web/src/game/MovementSystem.ts) and the [terrain tables](web/src/data/terrain.ts) implement [`$0B10` and `$0B82`](docs/movement.md).
 
-### Tile Assets
-Copy existing extracted tiles:
-```bash
-cp assets/tiles/*.png web/public/tiles/
-```
+1. Require an active, living friendly unit with points left during MOV. Reject off-map, occupied and nonorthogonal steps.
+2. Check permission using the **destination**. Eagles and Bloodsuckers can enter any vacant terrain. Warships require river. Ground units can enter rivers and ENDE, while mountains, closed gates and walls block them.
+3. Charge the **source**. River, forest and swamp use the type-specific tables. Other cells cost one. Clamp the remaining balance at zero. One remaining point is enough for any legal last step.
+4. Commit the step and check the western edge immediately. Stop at victory, even inside a longer path.
 
-Tiles use character codes `$5E-$83`:
-- `$5E-$68`: UI borders (11 tiles)
-- `$69-$73`: Terrain (11 tiles)
-- `$74-$83`: Unit sprites (16 tiles)
+The route preview uses Dijkstra's algorithm with the same entry and cost rules. Capping the cumulative cost at the starting balance admits the final step. Never expand a node with no movement left or a winning Dailor position.
 
----
+## Combat system
 
-## Core Type Definitions
+[CombatSystem](web/src/game/CombatSystem.ts) uses the [original attack rules](docs/attack.md). Selection requires ATK, a living friendly unit and an unused attack. The next click attempts the attack and clears selection. Only a valid hit spends the attack.
 
-### Coordinate Type
+- **Range** uses `dx*dx + dy*dy < (range + 1) ** 2`. The ROM truncates distance. At range 1 a diagonal neighbor is valid. At range 8 an offset of (8,3) is valid. The range preview and legality checks use the same predicate.
+- **Damage** is base attack plus `DAMAGE_BONUSES[damageIndex]`. The [256 bonuses](web/src/data/damage.ts) are derived outcomes for KERNAL 901227-03. Both players share the index. Advance it modulo 256 after each successful hit on a unit. At defense ≤ 0 mark the unit destroyed and check victory.
+- **Siege** uses the visible code. Catapults and Dragons destroy `$61–$68` and `$72`. The `$73` wall has a different action index and survives. These two types and Battering Rams can destroy closed, enabled western gates. Occupied structures cannot be targeted directly. A successful siege makes pavement, spends the attack and leaves the bonus index unchanged.
 
-```typescript
-interface Coord {
-  x: number;  // Map X (0-79)
-  y: number;  // Map Y (0-39)
-}
-```
+## Torphase (fortification)
 
-### Player and Phase Enums
+The [13 gate sites](web/src/data/gates.ts) match the [C64 coordinate tables](docs/torphase.md#position-table). In the browser, Eldoin controls the ten sites at `x < 59` and Dailor the three at `x >= 59`. For example, C64 cursor `(5,6)` becomes map `(4,5)`.
 
-```typescript
-enum Player {
-  Eldoin = 0,  // Western faction
-  Dailor = 1   // Eastern faction
-}
+[FortificationSystem](web/src/game/FortificationSystem.ts) accepts surviving sites in the active player's territory during FOR. Opening an Eldoin gate exposes pavement (`$71`). A Dailor gate opens to meadow (`$69`). Another click restores the gate (`$6F`). The terrain can change beneath a unit and persists after departure or death. Destruction by siege permanently disables the gate.
 
-enum Phase {
-  Movement = 0,      // Bewegungsphase - full movement
-  Attack = 1,        // Angriffsphase - movement = 1
-  Fortification = 2  // Torphase - build gates/walls
-}
+## Victory conditions
 
-enum TerrainType {
-  Meadow = 0,     // $69-$6A - Easy traversal
-  River = 1,      // $6B - Water, varies by unit
-  Forest = 2,     // $6C - Slows movement
-  End = 3,        // $6D - Map boundary
-  Swamp = 4,      // $6E - Difficult terrain
-  Gate = 5,       // $6F - Fortification point
-  Mountains = 6,  // $70 - Blocking terrain
-  Pavement = 7,   // $71 - Fast movement
-  Wall = 8        // $72-$73 - Blocking structure
-}
-```
+[VictoryChecker](web/src/game/VictoryChecker.ts) distinguishes [four outcomes](docs/victory_conditions.md). Successful movement, lethal hits and round completion can end play. Once a winner exists, further actions and phase changes are disabled.
 
-### Unit Interface
+| Browser condition    | Result                                          |
+|----------------------|-------------------------------------------------|
+| `westEdge`           | Dailor wins with any living unit at `x = 0`     |
+| `commanderDestroyed` | Dailor wins when Eldoin's type 6 Commander dies |
+| `annihilation`       | Eldoin wins when no Dailor units survive        |
+| `turnLimit`          | Eldoin wins after 15 complete rounds            |
 
-```typescript
-interface Unit {
-  id: number;          // Unique identifier
-  x: number;           // Map X (0-79)
-  y: number;           // Map Y (0-39), 255 = destroyed
-  type: number;        // Unit type (0-15)
-  owner: Player;       // Eldoin (0) or Dailor (1)
-  defense: number;     // Current defense (decreases in combat)
-  movement: number;    // Remaining movement this phase
-  maxMovement: number; // Max movement (reset each round)
-}
-```
+The two C64 Dailor paths share selector `$11`. The browser gives each outcome a separate explanation. **Play Again** returns to the title.
 
-### Gate Position Interface
+## Screen layout and controls
 
-```typescript
-interface GatePosition {
-  index: number;       // Gate index (0-12)
-  pos: Coord;          // Position on map
-  territory: Player;   // Which player's territory
-}
-```
+The browser uses a 320 × 152 canvas for **40 × 19** tiles, with scroll limits 40 and 21. The framed [C64 display](docs/screen_display.md) shows **38 × 19** cells. The cursor starts on the Commander at map (19,12). Map and unit PNGs use the [C64 foreground mapping](docs/map.md#color-mapping). The browser adds reachability, path, attack and gate overlays.
 
-### Gate State Tracking
+| Input                               | Effect                                                                   |
+|-------------------------------------|--------------------------------------------------------------------------|
+| Enter or Start Game                 | Leave the title after the tiles load                                     |
+| Arrow keys, edge hover or dragging  | Pan during every phase                                                   |
+| Left click or tap                   | Select, move, attempt an attack or operate a gate                        |
+| Right click                         | Cancel selection                                                         |
+| End Turn, Space or uncovered corner | Advance one slot. A selected legal move onto the corner takes precedence |
 
-Instead of storing a mutable copy of the map terrain, gate modifications are tracked via a `GateState` enum:
+[main.ts](web/src/main.ts) handles mouse and touch input, including edge scrolling for the mouse and drag scrolling for touch. The status bar shows terrain, the hovered or selected unit, range, movement or attacks left, attack power and defense. See the [illustrated manual](manual/manual.md).
 
-```typescript
-enum GateState {
-  Original = 0,    // Gate as placed on original map
-  Pavement = 1,    // Converted to pavement by Eldoin (opens gate)
-  Meadow = 2,      // Converted to meadow by Dailor
-  Destroyed = 3,   // Destroyed by combat (becomes Pavement)
-}
-```
+## Regression checks
 
-The `GameState` class stores `gateStates: GateState[]` (13 entries) and derives current terrain by checking:
-1. Original terrain via `getTerrainAt(x, y)` from map.ts
-2. If position is a gate location, apply the `GateState` override
-
----
-
-## Unit Statistics
-
-All 16 unit types can be found in [docs/units.md](docs/units.md):
-
-## Movement System
-
-At [docs/movement.md](docs/movement.md):
-
-### Terrain Movement Costs
-
-Special terrain costs by unit type:
-
-```typescript
-// Default cost for Meadow, Gate, Mountains, Pavement, Wall = 1
-
-// River ($6B) costs per unit type
-const RIVER_COSTS = [4, 4, 1, 4, 1, 4, 4, 2, 4, 1, 2, 2, 4, 4, 5, 2];
-
-// Forest ($6C) costs per unit type (0 = impassable)
-const FOREST_COSTS = [2, 2, 1, 3, 0, 4, 2, 2, 4, 1, 2, 2, 1, 3, 7, 2];
-
-// Swamp ($6E) costs per unit type (0 = impassable)
-const SWAMP_COSTS = [3, 3, 1, 3, 0, 4, 3, 3, 4, 1, 3, 3, 1, 4, 7, 4];
-```
-
-**Special units:**
-- **Eagle (2) & Bloodsucker (9):** Cost 1 for all special terrain (flying)
-- **Warship (4):** Water-only movement, cost 0 (impassable) for forest/swamp
-
----
-
-## Turn System
-
-The game uses a 6-state turn machine described in [docs/program_flow.md](docs/program_flow.md):
-
-### State Calculation
-```
-Combined State = (Phase × 2) + Player + 1
-```
-
-| State | Phase | Player | German Name    | Actions                 |
-|-------|-------|--------|----------------|-------------------------|
-| 1     | 0     | Eldoin | Bewegungsphase | Full movement           |
-| 2     | 0     | Dailor | Bewegungsphase | Full movement           |
-| 3     | 1     | Eldoin | Angriffsphase  | Attack, movement=1      |
-| 4     | 1     | Dailor | Angriffsphase  | Attack, movement=1      |
-| 5     | 2     | Eldoin | Torphase       | Build (X<60 only)       |
-| 6     | 2     | Dailor | Torphase       | Build (X≥60), end round |
-
-### Turn Advancement
-
-**Important:** Phase/player changes occur when the player clicks an "End Turn" button. The turn does not advance automatically - each player explicitly ends their turn when ready.
-
-```typescript
-// Called when player clicks "End Turn" button
-function advanceTurn(state: GameState): void {
-  // Toggle player
-  state.currentPlayer = state.currentPlayer === Player.Eldoin
-    ? Player.Dailor
-    : Player.Eldoin;
-
-  // If back to Eldoin, advance phase
-  if (state.currentPlayer === Player.Eldoin) {
-    state.phase = (state.phase + 1) % 3;
-
-    // If new round (back to Movement), reset movement and increment turn
-    if (state.phase === Phase.Movement) {
-      state.turnCounter++;
-      resetAllMovementPoints(state);
-      checkVictory(state);  // Check turn limit
-    }
-  }
-
-  // At start of attack phase, restrict movement to 1
-  if (state.phase === Phase.Attack) {
-    setAllMovementToOne(state);
-  }
-}
-```
----
-
-## Combat System
-
-From [docs/attack.md](docs/attack.md):
-
-### Range Check (Euclidean Distance)
-
-```typescript
-function isInRange(attacker: Unit, target: Unit): boolean {
-  const range = UNIT_STATS[attacker.type].range;
-  const dx = target.x - attacker.x;
-  const dy = target.y - attacker.y;
-  return Math.sqrt(dx * dx + dy * dy) <= range;
-}
-```
-
-### Damage Calculation
-
-```typescript
-function calculateDamage(attackerType: number): number {
-  const baseAttack = UNIT_STATS[attackerType].attack;
-  // Random modifier: 0-4 with weighted distribution
-  // Distribution: 0(12.5%), 1(25%), 2(25%), 3(25%), 4(12.5%)
-  const modifierTable = [0, 1, 1, 2, 2, 3, 3, 4];
-  const modifier = modifierTable[Math.floor(Math.random() * 8)];
-  return baseAttack + modifier;
-}
-
-function applyDamage(target: Unit, damage: number): boolean {
-  target.defense -= damage;
-  if (target.defense <= 0) {
-    target.y = 255;  // Mark as destroyed
-    return true;     // Unit destroyed
-  }
-  return false;
-}
-```
-
-### Structure Attack
-
-Only these units can attack structures (gates/walls):
-- **Katapult (8):** Gates and walls
-- **Lindwurm (12):** Gates and walls
-- **Rammbock (13):** Gates only
-
-When destroyed, structures become Pavement ($71).
-
----
-
-## Torphase (Fortification)
-
-From [docs/torphase.md](docs/torphase.md):
-
-### 13 Fixed Gate Positions
-
-```typescript
-const GATE_POSITIONS: GatePosition[] = [
-  // Eldoin territory (X < 60) - 10 gates
-  { index: 0,  pos: { x: 5,  y: 6 },  territory: Player.Eldoin },
-  { index: 1,  pos: { x: 17, y: 5 },  territory: Player.Eldoin },
-  { index: 2,  pos: { x: 29, y: 10 }, territory: Player.Eldoin },
-  { index: 3,  pos: { x: 14, y: 21 }, territory: Player.Eldoin },
-  { index: 4,  pos: { x: 42, y: 21 }, territory: Player.Eldoin },
-  { index: 5,  pos: { x: 47, y: 21 }, territory: Player.Eldoin },
-  { index: 6,  pos: { x: 52, y: 21 }, territory: Player.Eldoin },
-  { index: 7,  pos: { x: 25, y: 25 }, territory: Player.Eldoin },
-  { index: 8,  pos: { x: 5,  y: 35 }, territory: Player.Eldoin },
-  { index: 9,  pos: { x: 11, y: 34 }, territory: Player.Eldoin },
-  // Dailor territory (X >= 60) - 3 gates
-  { index: 10, pos: { x: 70, y: 7 },  territory: Player.Dailor },
-  { index: 11, pos: { x: 69, y: 17 }, territory: Player.Dailor },
-  { index: 12, pos: { x: 75, y: 34 }, territory: Player.Dailor },
-];
-```
-
-### Territory Restriction
-- **Eldoin** can only build at positions where X < 60
-- **Dailor** can only build at positions where X ≥ 60
-
-### Gate Conversion Logic
-
-```typescript
-function performTorphase(state: GameState, pos: Coord): boolean {
-  // Validate territory
-  const inTerritory = state.currentPlayer === Player.Eldoin
-    ? pos.x < 60
-    : pos.x >= 60;
-  if (!inTerritory) return false;
-
-  // Validate gate position
-  const gate = GATE_POSITIONS.find(g => g.pos.x === pos.x && g.pos.y === pos.y);
-  if (!gate) return false;
-
-  // Check if destroyed
-  if (state.gateFlags[gate.index]) return false;
-
-  const terrain = getTerrainAt(state, pos);
-
-  if (terrain === TerrainType.Gate) {
-    // Convert gate
-    if (state.currentPlayer === Player.Eldoin) {
-      setTerrainAt(state, pos, TerrainType.Pavement); // Eldoin: Gate → Pavement (opens gate)
-    } else {
-      setTerrainAt(state, pos, TerrainType.Meadow);   // Dailor: Gate → Meadow
-    }
-  } else {
-    // Place new gate
-    setTerrainAt(state, pos, TerrainType.Gate);
-  }
-
-  return true;
-}
-```
-
----
-
-## Victory Conditions
-
-From [docs/victory_conditions.md](docs/victory_conditions.md):
-
-| Condition           | Winner | Trigger                              |
-|---------------------|--------|--------------------------------------|
-| Turn Limit          | Eldoin | Turn counter reaches 15              |
-| Commander Destroyed | Dailor | Eldoin's Feldherr (type 6) destroyed |
-| Total Annihilation  | Eldoin | All Dailor units destroyed           |
-
-```typescript
-function checkVictory(state: GameState): Player | null {
-  // Turn limit - Eldoin wins
-  if (state.turnCounter >= 15) {
-    return Player.Eldoin;
-  }
-
-  // Eldoin's Commander destroyed - Dailor wins
-  const eldoinCommander = state.units.find(
-    u => u.type === 6 && u.owner === Player.Eldoin && u.y !== 255
-  );
-  if (!eldoinCommander) {
-    return Player.Dailor;
-  }
-
-  // All Dailor units destroyed - Eldoin wins
-  const dailorUnits = state.units.filter(
-    u => u.owner === Player.Dailor && u.y !== 255
-  );
-  if (dailorUnits.length === 0) {
-    return Player.Eldoin;
-  }
-
-  return null;  // Game continues
-}
-```
-
----
-
-## C64 Color Palette
-
-From [docs/screen_display.md](docs/screen_display.md):
-
-```typescript
-const C64_COLORS = {
-  black:      '#000000',  // $00 - Dailor units, meadow pattern
-  white:      '#FFFFFF',  // $01 - End markers, cursor
-  red:        '#683B2B',  // $02 - Forest
-  cyan:       '#70A4B2',  // $03
-  purple:     '#6F3D86',  // $04 - Title screen menu
-  green:      '#588D43',  // $05 - Map background
-  blue:       '#352879',  // $06 - Border, river, swamp
-  yellow:     '#B8C76F',  // $07 - Eldoin units
-  orange:     '#6F4F25',  // $08
-  brown:      '#433900',  // $09
-  lightRed:   '#9A6759',  // $0A - Attack mode cursor
-  darkGray:   '#444444',  // $0B - UI elements, walls, gates
-  gray:       '#6C6C6C',  // $0C
-  lightGreen: '#9AD284',  // $0D
-  lightBlue:  '#6C5EB5',  // $0E - Title screen text
-  lightGray:  '#959595',  // $0F
-};
-```
-
-### Color Mapping for Tiles
-
-```typescript
-function getTileColor(charCode: number): string {
-  if (charCode < 0x69) return C64_COLORS.darkGray;  // UI elements
-  if (charCode === 0x69 || charCode === 0x6A) return C64_COLORS.black;   // Meadow
-  if (charCode === 0x6B) return C64_COLORS.blue;    // River
-  if (charCode === 0x6C) return C64_COLORS.red;     // Forest
-  if (charCode === 0x6D) return C64_COLORS.white;   // End
-  if (charCode === 0x6E) return C64_COLORS.blue;    // Swamp
-  if (charCode >= 0x6F && charCode <= 0x73) return C64_COLORS.darkGray; // Structures
-  if (charCode >= 0x74 && charCode <= 0x7A) return C64_COLORS.yellow;   // Eldoin units
-  return C64_COLORS.black;  // Dailor units ($7B+)
-}
-```
-
-### Retro-Modern Visual Design
-
-The web port uses a "CRT Terminal Fantasy" aesthetic that combines C64 authenticity with modern polish:
-
-**Typography:**
-- **Press Start 2P** Google Font for authentic pixel typography
-- Responsive font sizes using `clamp()` for mobile to desktop
-
-**CRT Effects (CSS-based):**
-```css
-/* Scanline overlay */
-.scanlines::after {
-  background: repeating-linear-gradient(0deg, transparent, transparent 2px,
-    rgba(0,0,0,0.15) 2px, rgba(0,0,0,0.15) 4px);
-}
-
-/* Phosphor glow */
-.crt-glow {
-  box-shadow: 0 0 10px rgba(108,94,181,0.5), 0 0 20px rgba(108,94,181,0.3);
-}
-```
-
-**Animations:**
-- `phosphor-pulse` - Subtle brightness pulsing
-- `glow-pulse` - Box shadow intensity cycling
-- `title-glow` - Text shadow animation for title
-- `victory-entrance` - Scale + brightness burst for wins
-
-**Color Usage:**
-- Yellow (#B8C76F) - Eldoin faction, highlights, primary actions
-- Light Blue (#6C5EB5) - Dailor faction, secondary elements
-- Blue (#352879) - Borders, backgrounds, structural elements
-- Light Red (#9A6759) - Attack phase indicators
-
----
-
-## Screen Layout
-
-From [docs/screen_display.md](docs/screen_display.md):
-
-### Viewport
-- **Visible area:** 40×19 tiles (320×152 pixels at 1x scale)
-- **Full map:** 80×40 tiles (640×320 pixels)
-- **Tile size:** 8×8 pixels
-- **Background:** Green (#588D43)
-
-### Status Bar
-Located below the map canvas, displaying:
-1. **Phase header:** `[PLAYER] [PHASE] PHASE`
-   - Example: "ELDOIN MOVEMENT PHASE"
-2. **Terrain info:** Current terrain name at cursor (English: Meadow, River, Forest, etc.)
-3. **Unit stats:** `[Unit Name] - Rng=XX Mov=XX Atk=XX Def=XX` (when cursor on unit)
-   - Rng = Range, Mov = Movement, Atk = Attack, Def = Defense
-4. **Turn counter:** `Turn X/15`
-
-### Cursor Behavior
-- **Movement phase:** Pointer cursor, white highlight
-- **Attack phase (selecting):** Crosshair, light green highlight
-- **Attack phase (targeting):** Target cursor, red highlight
-- **Torphase:** Cell cursor when over valid gate position
-
----
-
-## Mouse Controls
-
-### End Turn Button
-An "End Turn" button must be displayed on screen. Clicking it advances to the next player/phase. The turn does not change automatically - players explicitly end their turn when ready.
-
-### Click Actions
-
-| Phase    | Own Unit        | Enemy Unit           | Empty Tile         | Gate Position |
-|----------|-----------------|----------------------|--------------------|---------------|
-| Movement | Select/Deselect | -                    | Move (if selected) | -             |
-| Attack   | Select attacker | Attack (if selected) | -                  | -             |
-| Torphase | -               | -                    | -                  | Build/Convert |
-
-### Edge Scrolling
-When cursor is within 20px of viewport edge, scroll map in that direction at 60fps.
-
-### Right-Click
-Deselect current unit / cancel action.
-
----
-
-## Implementation Checklist
-
-### Phase 1: Project Setup ✅
-**Read:** [docs/screen_display.md](docs/screen_display.md) (C64 colors), [docs/map.md](docs/map.md) (tile info)
-
-- [x] Initialize Vite + TypeScript + Tailwind
-- [x] Configure C64 color palette in Tailwind
-- [x] Copy tile assets to `public/tiles/`
-- [x] Run `extract_map_data.py` to generate data files
-
-### Phase 2: Core Types & Data ✅
-**Read:** [docs/units.md](docs/units.md), [docs/movement.md](docs/movement.md), [docs/torphase.md](docs/torphase.md)
-
-- [x] Define enums (Player, Phase, TerrainType)
-- [x] Define interfaces (Unit, GameState)
-- [x] Create unit statistics table
-- [x] Create terrain cost tables
-- [x] Create gate positions array
-
-### Phase 3: Game Logic ✅
-**Read:** [docs/program_flow.md](docs/program_flow.md) (turn system), [docs/movement.md](docs/movement.md), [docs/attack.md](docs/attack.md), [docs/torphase.md](docs/torphase.md), [docs/victory_conditions.md](docs/victory_conditions.md)
-
-- [x] Implement GameState class
-- [x] Implement TurnManager (6-state machine)
-- [x] Implement MovementSystem (validation, costs)
-- [x] Implement CombatSystem (range, damage)
-- [x] Implement FortificationSystem (gates, walls)
-- [x] Implement VictoryChecker (3 conditions)
-
-### Phase 4: Rendering ✅
-**Read:** [docs/screen_display.md](docs/screen_display.md), [docs/map.md](docs/map.md)
-
-- [x] Implement TileRenderer (load PNG tiles)
-- [x] Implement MapRenderer (Canvas, viewport scrolling)
-- [x] Implement CursorRenderer (phase-based styling)
-- [x] Implement UIRenderer (status bar)
-
-### Phase 5: UI Screens ✅
-**Read:** [docs/title_screen.md](docs/title_screen.md), [docs/screen_display.md](docs/screen_display.md)
-
-- [x] Create TitleScreen (with faction display and animations)
-- [x] Create GameChrome (header bar with phase indicators)
-- [x] Create VictoryScreen (winner display with condition messages)
-- [x] Create StatusBar component (terrain/unit info)
-- [x] Add "End Turn" button
-- [x] Implement screen state management (title → game → victory)
-- [x] Add retro-modern CSS styling (CRT glow, scanlines, pixel font)
-
-### Phase 6: Input (Partial)
-**Read:** [docs/program_flow.md](docs/program_flow.md) (phase-specific actions), [docs/movement.md](docs/movement.md), [docs/attack.md](docs/attack.md), [docs/torphase.md](docs/torphase.md)
-
-- [x] Add keyboard scrolling (arrow keys)
-- [x] Add click handling for unit selection
-- [x] Add right-click to deselect
-- [x] Implement full MouseController and TouchController
-- [x] Add click handling for movement/attack/fortification actions
-- [x] Add edge scrolling
-
-### Phase 7: Polish (Partial)
-**Read:** [docs/screen_display.md](docs/screen_display.md) (cursor colors, phase transitions)
-
-- [x] Add selected unit pulsing (green glow animation)
-- [x] Add phase-based cursor colors
-- [x] Add CRT glow and scanline effects
-- [x] Add responsive design (mobile to desktop)
-- [ ] Add unit movement animations
-- [ ] Add attack flash effects
-- [ ] Add phase transition effects
-
----
-
-## Testing Checklist
-
-### Movement
-- [ ] Movement is orthogonal only (4 directions, no diagonals)
-- [ ] Unit can move on meadow (cost 1)
-- [ ] Eagle/Bloodsucker flies over all terrain
-- [ ] Warship only moves on river
-- [ ] Movement points deducted correctly
-- [ ] Cannot move onto occupied tiles
-- [ ] Cannot move with 0 movement points
-
-### Combat
-- [ ] Range check works (Euclidean distance)
-- [ ] Damage = base attack + modifier (0-4)
-- [ ] Defense reduced correctly
-- [ ] Unit destroyed when defense ≤ 0
-- [ ] Catapult/Dragon/Ram destroy structures
-
-### Torphase
-- [ ] Only 13 valid positions
-- [ ] Territory restriction enforced
-- [ ] Eldoin: Gate → Pavement (opens gate)
-- [ ] Dailor: Gate → Meadow
-- [ ] Either: Non-gate → Gate
-- [ ] Destroyed gates cannot be used
-
-### Victory
-- [ ] Turn 15 → Eldoin wins
-- [ ] Eldoin Commander destroyed → Dailor wins
-- [ ] All Dailor units destroyed → Eldoin wins
-
-### Turn System
-- [ ] States cycle 1→2→3→4→5→6→1
-- [ ] Movement reset at round start
-- [ ] Movement = 1 during attack phase
-
----
-
-## Resources
-
-- Original binary: `disassembly/archive/weltendaemmerung.bin`
-- Disassembly: `disassembly/*.asm`
-- Extracted tiles: `assets/tiles/`
-- Full map render: `assets/map.png`
-- Map with units: `assets/map_with_units.png`
-- Documentation: `docs/*.md`
+- [Rule tests](web/tests/rules.spec.ts) compare placement, stats, costs and gates with the archived PRG. They cover all unit types and map offsets for range, each victory, the last movement point, occupied gates, both wall codes and persistent damage.
+- [Browser play tests](web/tests/play.spec.ts) drive the title, scrolling, movement, attacks, gates, phase controls and victories through the UI.
+- [Navigation tests](web/tests/cursor-keys.spec.ts) compare canvas pixels after redraw and check all viewport boundaries independently of the surrounding fade and scanlines.
+- [C64 checks](docs/verification.md) independently compare the listings, data files, reference tables, original machine routines and recorded emulator behavior.

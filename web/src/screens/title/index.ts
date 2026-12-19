@@ -32,7 +32,8 @@ export class TitleScreen {
     // Keyboard support (Enter to start)
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && this.isVisible()) {
-        this.handleStart();
+        e.preventDefault();
+        if (!e.repeat) this.handleStart();
       }
     });
 
@@ -43,7 +44,8 @@ export class TitleScreen {
    * Check if title screen is currently visible
    */
   isVisible(): boolean {
-    return this.container ? !this.container.classList.contains('hidden') : false;
+    return !!this.container && !this.container.classList.contains('hidden') &&
+      !this.container.classList.contains('animate-fade-out');
   }
 
   /**
@@ -66,10 +68,9 @@ export class TitleScreen {
 
     // Short delay for visual feedback, then start
     setTimeout(() => {
-      showScreen('game');
-      if (this.onStartCallback) {
-        this.onStartCallback();
-      }
+      this.startButton?.classList.remove('animate-pulse-glow');
+      // Another click or Enter may have started the game during the delay.
+      if (this.isVisible()) this.onStartCallback?.();
     }, 200);
   }
 

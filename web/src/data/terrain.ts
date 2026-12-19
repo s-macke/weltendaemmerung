@@ -26,7 +26,7 @@ const RIVER_COSTS: number[] = [
 ];
 
 // Forest costs per unit type (terrain $6C)
-// 0 = impassable for that unit type
+// Warship entry is disallowed separately. Its zero is unused.
 const FOREST_COSTS: number[] = [
   2,  // 0: Sword Bearers
   2,  // 1: Archers (Eldoin)
@@ -47,7 +47,7 @@ const FOREST_COSTS: number[] = [
 ];
 
 // Swamp costs per unit type (terrain $6E)
-// 0 = impassable for that unit type
+// Warship entry is disallowed separately. Its zero is unused.
 const SWAMP_COSTS: number[] = [
   3,  // 0: Sword Bearers
   3,  // 1: Archers (Eldoin)
@@ -67,28 +67,9 @@ const SWAMP_COSTS: number[] = [
   4,  // 15: Wolf Riders
 ];
 
-// Default terrain cost (for Meadow, Gate, Mountains, Pavement, Wall)
-const DEFAULT_COST = 1;
-
-/**
- * Get movement cost for a unit to enter a terrain type.
- * @param unitType Unit type (0-15)
- * @param terrain Target terrain type
- * @returns Movement cost, or 0 if impassable
- */
+// $0B82 charges the tile being vacated. A gate can close under a unit,
+// so the cost of leaving a tile is independent of permission to enter it.
 export function getTerrainCost(unitType: number, terrain: TerrainType): number {
-  const stats = UNIT_STATS[unitType]!;
-
-  // Flying units (Eagle, Bloodsucker) always cost 1
-  if (stats.isFlying) {
-    return 1;
-  }
-
-  // Warship can only move on river
-  if (stats.isWaterOnly) {
-    return terrain === TerrainType.River ? 1 : 0;
-  }
-
   switch (terrain) {
     case TerrainType.River:
       return RIVER_COSTS[unitType]!;
@@ -96,26 +77,17 @@ export function getTerrainCost(unitType: number, terrain: TerrainType): number {
       return FOREST_COSTS[unitType]!;
     case TerrainType.Swamp:
       return SWAMP_COSTS[unitType]!;
-    case TerrainType.End:
-      return 0; // Map boundary - impassable
-    case TerrainType.Meadow:
-    case TerrainType.Gate:
-    case TerrainType.Mountains:
-    case TerrainType.Pavement:
-    case TerrainType.Wall:
     default:
-      return DEFAULT_COST;
+      return 1;
   }
 }
 
-/**
- * Check if a unit can enter a terrain type.
- * @param unitType Unit type (0-15)
- * @param terrain Target terrain type
- * @returns true if unit can enter, false otherwise
- */
+// $0B10 tests the destination. Bounds and unit collisions are checked separately.
 export function canEnterTerrain(unitType: number, terrain: TerrainType): boolean {
-  return getTerrainCost(unitType, terrain) > 0;
+  const stats = UNIT_STATS[unitType]!;
+  if (stats.isFlying) return true;
+  if (stats.isWaterOnly) return terrain === TerrainType.River;
+  return terrain !== TerrainType.Mountains && terrain !== TerrainType.Gate && terrain !== TerrainType.Wall;
 }
 
 // Export raw cost tables for testing/debugging

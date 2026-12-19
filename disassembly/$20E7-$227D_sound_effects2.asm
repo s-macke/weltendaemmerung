@@ -6,10 +6,10 @@
 ; SOUND EFFECT USAGE IN GAME:
 ;   sub_20E7: Helper - Set Attack/Decay for all voices
 ;   sub_20F1: Helper - Set Sustain/Release for all voices
-;   sub_20FB: Combat hit impact sound (damage taken)
-;   sub_2129: Varied pitch - uses ROM reading for pseudo-random pitch
-;   loc_2178: Low tone notification
-;   sub_2197: High pitch beep - unit destroyed notification
+;   sub_20FB: Destruction effect for a killed unit
+;   sub_2129: Vary voice 1 pitch from BASIC ROM $A000-$A0FF
+;   sub_2178: Low tone notification
+;   death_sound_2197: High pitch beep - unit destroyed notification
 ;   sub_2263: Noise burst
 ;
 ; =============================================================================
@@ -20,13 +20,7 @@
 ; Convenience routine to set ADSR Attack/Decay on all three SID voices.
 ;
 ; Input: A = Attack/Decay value
-;   High nibble (bits 7-4) = Attack time (0=2ms, F=8s)
-;   Low nibble (bits 3-0)  = Decay time (0=6ms, F=2.4s)
-;
-; Example values:
-;   $8F = 100ms attack, 2.4s decay (slow swell)
-;   $0F = 2ms attack, 2.4s decay (sharp hit with long fade)
-;   $55 = 16ms attack, 188ms decay (medium)
+;   High nibble selects the attack rate, low nibble the decay rate.
 ; -----------------------------------------------------------------------------
 sub_20E7:
         STA SID_V1AD            ; Voice 1 Attack/Decay
@@ -40,13 +34,7 @@ sub_20E7:
 ; Convenience routine to set ADSR Sustain/Release on all three SID voices.
 ;
 ; Input: A = Sustain/Release value
-;   High nibble (bits 7-4) = Sustain level (0=off, F=max volume)
-;   Low nibble (bits 3-0)  = Release time (0=6ms, F=2.4s)
-;
-; Example values:
-;   $F7 = Max sustain, 300ms release (full sound, quick fade)
-;   $FC = Max sustain, 1s release (sustained with slow fade)
-;   $00 = No sustain, instant release (very short pluck)
+;   High nibble selects sustain level, low nibble the release rate.
 ; -----------------------------------------------------------------------------
 sub_20F1:
         STA SID_V1SR            ; Voice 1 Sustain/Release
@@ -55,28 +43,28 @@ sub_20F1:
         RTS
 
 ; -----------------------------------------------------------------------------
-; sub_20FB - Combat Hit Sound (Damage Impact)
+; sub_20FB - Unit destruction filter sweep
 ; -----------------------------------------------------------------------------
 ; Creates a descending filter sweep for impact effect.
-; Called when a unit takes damage in combat.
+; Called when a unit is killed in combat.
 ;
 ; Technique: Sweeps filter cutoff from $A0 down to $10 in 10 steps,
 ; creating a "thump" that fades from bright to muffled.
 ;
 ; SID Configuration:
 ;   Volume: $2F (max + bandpass)
-;   ADSR: Attack=$C (1s), Decay=$F (2.4s), Sustain=$F, Release=$C (1s)
+;   ADSR: Attack=$C, Decay=$F, Sustain=$F, Release=$C
 ;   Filter: Sweeps downward through 10 steps (X*16 = $A0 to $10)
 ; -----------------------------------------------------------------------------
 sub_20FB:
         JSR sub_209C            ; Initialize SID (click sound)
         LDA #$2F                ; Volume=$F, filter mode=$2 (bandpass)
         STA SID_VOLUME
-        LDA #$CF                ; Attack=$C (1s), Decay=$F (2.4s)
+        LDA #$CF                ; Attack=$C, Decay=$F
         JSR sub_20E7
-        LDA #$FC                ; Sustain=$F, Release=$C (1s)
+        LDA #$FC                ; Sustain=$F, Release=$C
         JSR sub_20F1
-        LDA #$23                ; Initial delay
+        LDA #$23                ; Sawtooth, sync and gate on
         JSR sub_1CE4
         LDX #$0A                ; 10 filter sweep steps
 
@@ -91,7 +79,7 @@ L2114:
         STA SID_FCUTH           ; Descending filter cutoff
         DEX
         BNE L2114               ; Loop until X = 0
-        LDA #$21                ; Final delay
+        LDA #$21                ; Sawtooth and gate on
         JMP sub_1CE4
 
 ; -----------------------------------------------------------------------------
@@ -110,7 +98,7 @@ sub_2129:
         LDA #$69
         JSR sub_20F1            ; Set Sustain/Release
         LDA #$15
-        JSR sub_1CE4            ; Short delay
+        JSR sub_1CE4            ; Triangle, ring modulation and gate on
         LDA #$2F
         STA SID_VOLUME          ; Set volume
         LDA $A000               ; Read byte from BASIC ROM (address modified below)
@@ -122,21 +110,27 @@ sub_2129:
         LDA #$B4
         STA SID_V3FREQH         ; Set voice 3 frequency
         LDA #$14
-        JSR sub_1CE4            ; Delay for sound duration
+        JSR sub_1CE4            ; Release gate, keep triangle and ring modulation
         RTS
 
 ; -----------------------------------------------------------------------------
-; Unreferenced Code/Data
-; -----------------------------------------------------------------------------
-; This appears to be dead code or data - possibly unused sound routines
-; -----------------------------------------------------------------------------
-        .byte $20, $75, $20, $A9, $7C, $20, $E7, $20, $8D, $01, $D4, $A9, $55, $20, $F1, $20  ;  u .| . ..T.u .
-        .byte $20, $EE, $1C, $A2, $04, $20, $81, $15, $A9, $82, $4C, $E4, $1C  ;  .... ....l..
+; $215B is the Lindwurm sound, reached through $158A entry 12.
+sub_215B:
+        JSR sub_2075
+        LDA #$7C
+        JSR sub_20E7
+        STA SID_V1FREQH
+        LDA #$55
+        JSR sub_20F1
+        JSR sub_1CEE
+        LDX #$04
+        JSR sub_1581
+        LDA #$82
+        JMP sub_1CE4
 
+; sub_2178 - Low Tone Sound Effect
 ; -----------------------------------------------------------------------------
-; loc_2178 - Low Tone Sound Effect
-; -----------------------------------------------------------------------------
-loc_2178:
+sub_2178:
         JSR sub_1CEE
         JSR sub_2075
         LDA #$0A
@@ -151,36 +145,126 @@ loc_2178:
         JMP sub_1CE4
 
 ; -----------------------------------------------------------------------------
-; sub_2197 - High Pitch Sound
+; death_sound_2197 - High Pitch Sound
 ; -----------------------------------------------------------------------------
 ; Plays a high-pitched beep using voice 3.
 ; Shares tail code (loc_20AE) with sub_20A4 to save bytes.
 ; Flow: sub_209C -> set high freq -> loc_20AE (sustain/release + trigger)
 ; -----------------------------------------------------------------------------
-sub_2197:
-        JSR sub_209C            ; Initialize SID voices + short click delay
+death_sound_2197:
+        JSR sub_209C            ; Initialize voices and start sawtooth
         LDA #$A0                ; High frequency value (160 decimal)
         STA SID_V3FREQH         ; Set voice 3 frequency high byte -> high pitch
-        LDA #$FA                ; Sustain/Release: $F=max sustain, $A=fast release
+        LDA #$FA                ; Sustain $F, release rate $A
         JMP loc_20AE            ; -> sub_20F1 (set S/R) -> sub_1CEE (trigger) -> sub_1CE2 (cleanup)
 
 ; -----------------------------------------------------------------------------
-; More Unreferenced Sound Data/Routines
-; -----------------------------------------------------------------------------
-        .byte $20, $75, $20, $A9, $1F, $8D, $18, $D4, $A9, $F7, $8D, $17, $D4, $A9, $C8, $8D  ;  u ....T....T.H.
-        .byte $01, $D4, $8D, $08, $D4, $8D, $0F, $D4, $A9, $77, $20, $E7, $20, $A9, $79, $20  ; .T..T..T.w . .y
-        .byte $F1, $20, $20, $EE, $1C, $A0, $00, $20, $F3, $1C, $4C, $E2, $1C, $20, $75, $20  ; .  .... ..l.. u
-        .byte $A9, $77, $20, $F1, $20, $A9, $2F, $8D, $18, $D4, $20, $EE, $1C, $A2, $FF, $8A  ; .w . ./..T .....
-        .byte $4A, $6A, $6A, $8D, $01, $D4, $8D, $08, $D4, $8D, $0F, $D4, $A0, $01, $20, $F3  ; jjj..T..T..T.. .
-        .byte $1C, $CA, $E0, $64, $D0, $E9, $4C, $E2, $1C, $20, $75, $20, $A2, $0F, $20, $A4  ; .J.dP.l.. u .. .
-        .byte $20, $8A, $4A, $6A, $6A, $6A, $6A, $A8, $20, $F3, $1C, $CA, $D0, $F0, $4C, $E2  ;  .jjjjj. ..JP.l.
-        .byte $1C, $20, $75, $20, $20, $EE, $1C, $A2, $00, $8E, $01, $D4, $8E, $08, $D4, $8E  ; . u  ......T..T.
-        .byte $0F, $D4, $A0, $01, $20, $F3, $1C, $E8, $D0, $EF, $4C, $E2, $1C, $20, $75, $20  ; .T.. ...P.l.. u
-        .byte $A9, $00, $20, $E4, $1C, $A0, $21, $8C, $12, $D4, $A9, $F9, $20, $F1, $20, $A2  ; .. ...!..T.. . .
-        .byte $02, $8E, $0F, $D4, $8E, $0E, $D4, $A0, $01, $20, $F3, $1C, $E8, $D0, $F5, $8E  ; ...T..T.. ...P..
-        .byte $0E, $D4, $A0, $01, $20, $F3, $1C, $CA, $D0, $F5, $A9, $20, $4C, $E4, $1C  ; .T.. ..JP.. l..
+; Additional effects selected by the patched JSR at $15BA.
+; $21A4 spear bearers, $21D1 archers/warship/wagons, $21FD ram,
+; $2215 catapult, $2231 wolf riders.
+sub_21A4:
+        JSR sub_2075
+        LDA #$1F
+        STA SID_VOLUME
+        LDA #$F7
+        STA SID_RESFLT
+        LDA #$C8
+        STA SID_V1FREQH
+        STA SID_V2FREQH
+        STA SID_V3FREQH
+        LDA #$77
+        JSR sub_20E7
+        LDA #$79
+        JSR sub_20F1
+        JSR sub_1CEE
+        LDY #$00
+        JSR sub_1CF3
+        JMP sub_1CE2
 
-; -----------------------------------------------------------------------------
+sub_21D1:
+        JSR sub_2075
+        LDA #$77
+        JSR sub_20F1
+        LDA #$2F
+        STA SID_VOLUME
+        JSR sub_1CEE
+        LDX #$FF
+
+L21E3:
+        TXA
+        LSR A
+        ROR A
+        ROR A
+        STA SID_V1FREQH
+        STA SID_V2FREQH
+        STA SID_V3FREQH
+        LDY #$01
+        JSR sub_1CF3
+        DEX
+        CPX #$64
+        BNE L21E3
+        JMP sub_1CE2
+
+sub_21FD:
+        JSR sub_2075
+        LDX #$0F
+
+L2202:
+        JSR sub_20A4
+        TXA
+        LSR A
+        ROR A
+        ROR A
+        ROR A
+        ROR A
+        TAY
+        JSR sub_1CF3
+        DEX
+        BNE L2202
+        JMP sub_1CE2
+
+sub_2215:
+        JSR sub_2075
+        JSR sub_1CEE
+        LDX #$00
+
+L221D:
+        STX SID_V1FREQH
+        STX SID_V2FREQH
+        STX SID_V3FREQH
+        LDY #$01
+        JSR sub_1CF3
+        INX
+        BNE L221D
+        JMP sub_1CE2
+
+sub_2231:
+        JSR sub_2075
+        LDA #$00
+        JSR sub_1CE4
+        LDY #$21
+        STY SID_V3CTRL
+        LDA #$F9
+        JSR sub_20F1
+        LDX #$02
+        STX SID_V3FREQH
+
+L2248:
+        STX SID_V3FREQL
+        LDY #$01
+        JSR sub_1CF3
+        INX
+        BNE L2248
+
+L2253:
+        STX SID_V3FREQL
+        LDY #$01
+        JSR sub_1CF3
+        DEX
+        BNE L2253
+        LDA #$20
+        JMP sub_1CE4
+
 ; sub_2263 - Noise Burst Sound
 ; -----------------------------------------------------------------------------
 sub_2263:

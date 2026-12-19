@@ -1,60 +1,43 @@
-// Victory condition checking for Weltendaemmerung
-// Checks all three win conditions
-
-import { Player } from '../types';
-import { GameState } from './GameState';
+import { Player, Unit } from '../types';
+import { GameState, MAX_ROUNDS } from './GameState';
 import { ELDOIN_COMMANDER_TYPE } from '../data/units';
 
-// Maximum number of turns before Eldoin wins
-const MAX_TURNS = 15;
+export const VICTORY_MESSAGES = {
+  turnLimit: 'Eldoin defended successfully for 15 full rounds!',
+  commanderDestroyed: "Dailor destroyed Eldoin's Commander!",
+  westEdge: 'A Dailor unit reached the western edge of the map!',
+  annihilation: 'Eldoin destroyed all Dailor forces!',
+};
 
-// Victory condition types
-export type VictoryCondition = 'turnLimit' | 'commanderDestroyed' | 'annihilation';
+export type VictoryCondition = keyof typeof VICTORY_MESSAGES;
 
-// Victory result with winner and condition
 export interface VictoryResult {
   winner: Player;
   condition: VictoryCondition;
 }
 
-/**
- * Check all victory conditions.
- *
- * Victory conditions:
- * 1. Turn Limit: Turn counter reaches 15 → Eldoin wins
- * 2. Commander Destroyed: Eldoin's Feldherr (type 6) destroyed → Dailor wins
- * 3. Total Annihilation: All Dailor units destroyed → Eldoin wins
- *
- * @returns VictoryResult with winner and condition, or null if game continues
- */
+// $23C3 tests one-based cursor X = 1 and action >= $12 after a move.
+export function reachesWestEdge(unit: Unit, x: number): boolean {
+  return unit.owner === Player.Dailor && x === 0;
+}
+
 export function checkVictory(state: GameState): VictoryResult | null {
-  // 1. Turn limit - Eldoin wins by survival
-  if (state.turnCounter >= MAX_TURNS) {
-    return { winner: Player.Eldoin, condition: 'turnLimit' };
+  const dailor = state.getPlayerUnits(Player.Dailor);
+  if (dailor.some(unit => reachesWestEdge(unit, unit.x))) {
+    return { winner: Player.Dailor, condition: 'westEdge' };
   }
 
-  // 2. Eldoin's Commander destroyed - Dailor wins
-  const eldoinCommander = state.units.find(
-    (u) =>
-      u.type === ELDOIN_COMMANDER_TYPE &&
-      u.owner === Player.Eldoin &&
-      state.isUnitAlive(u)
-  );
-
-  if (!eldoinCommander) {
+  if (!state.units.some(unit => unit.type === ELDOIN_COMMANDER_TYPE && state.isUnitAlive(unit))) {
     return { winner: Player.Dailor, condition: 'commanderDestroyed' };
   }
 
-  // 3. All Dailor units destroyed - Eldoin wins
-  const dailorUnits = state.units.filter(
-    (u) => u.owner === Player.Dailor && state.isUnitAlive(u)
-  );
-
-  if (dailorUnits.length === 0) {
+  if (dailor.length === 0) {
     return { winner: Player.Eldoin, condition: 'annihilation' };
   }
 
-  // Game continues
+  if (state.turnCounter >= MAX_ROUNDS) {
+    return { winner: Player.Eldoin, condition: 'turnLimit' };
+  }
   return null;
 }
 
@@ -71,39 +54,16 @@ export function getVictoryStatus(state: GameState): string {
   }
 
   // Show remaining turns
-  const remainingTurns = MAX_TURNS - state.turnCounter;
-  return `${remainingTurns} turns remaining`;
+  const remainingTurns = MAX_ROUNDS - state.turnCounter;
+  return `${remainingTurns} rounds remaining`;
 }
 
 /**
  * Get the win condition description for the winning player.
  */
 export function getWinConditionDescription(state: GameState): string | null {
-  if (state.winner === null) {
-    return null;
-  }
-
-  if (state.winner === Player.Eldoin) {
-    // Check if by turn limit or annihilation
-    if (state.turnCounter >= MAX_TURNS) {
-      return 'Eldoin defended successfully for 15 turns!';
-    }
-
-    const dailorUnits = state.units.filter(
-      (u) => u.owner === Player.Dailor && state.isUnitAlive(u)
-    );
-    if (dailorUnits.length === 0) {
-      return 'Eldoin destroyed all Dailor forces!';
-    }
-
-    return 'Eldoin wins!';
-  }
-
-  if (state.winner === Player.Dailor) {
-    return "Dailor destroyed Eldoin's Commander!";
-  }
-
-  return null;
+  const result = checkVictory(state);
+  return result ? VICTORY_MESSAGES[result.condition] : null;
 }
 
 /**

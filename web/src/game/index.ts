@@ -1,6 +1,6 @@
 // Game logic exports for Weltendaemmerung
 
-export { GameState, GateState } from './GameState';
+export { GameState, GateState, MAX_ROUNDS } from './GameState';
 export {
   advanceTurn,
   getPhaseName,
@@ -12,6 +12,8 @@ export {
   getMovementCost,
   moveUnit,
   getValidMoveTargets,
+  getAllReachablePositions,
+  executeMovementPath,
   hasValidMoves,
   getTerrainName,
   getUnitInfo,
@@ -19,6 +21,7 @@ export {
 export {
   isInRange,
   isPositionInRange,
+  canSelectAttacker,
   canAttack,
   canAttackStructure,
   calculateDamage,

@@ -53,9 +53,9 @@ export function hideScreen(screen: ScreenType): void {
   element.classList.remove('animate-fade-in');
   element.classList.add('animate-fade-out');
 
-  // Add hidden class after animation completes
+  // A transition back to this screen cancels the pending hide.
   setTimeout(() => {
-    element.classList.add('hidden');
+    if (element.classList.contains('animate-fade-out')) element.classList.add('hidden');
   }, 300);
 }
 

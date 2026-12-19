@@ -5,17 +5,16 @@ import { GameState } from '../game/GameState';
 import { Phase, Coord } from '../types';
 import { C64_COLORS } from '../utils/colors';
 import { UNIT_STATS } from '../data/units';
+import { canSelectAttacker, getValidAttackTargets, getValidStructureTargets, isPositionInRange } from '../game/CombatSystem';
 
 // Cursor colors by game state
 const CURSOR_COLORS = {
-  // Movement phase: white cursor
   movement: C64_COLORS.white,
+  movingUnit: C64_COLORS.black,
   // Attack phase: selecting attacker (white)
   attackSelecting: C64_COLORS.white,
   // Attack phase: attacker selected (light red)
   attackSelected: C64_COLORS.lightRed,
-  // Attack phase: targeting enemy (red flash)
-  attackTargeting: '#FF0000',
   // Torphase: white cursor
   fortification: C64_COLORS.white,
   // Selected unit highlight
@@ -65,24 +64,10 @@ export class CursorRenderer {
   getCursorColor(state: GameState): string {
     switch (state.phase) {
       case Phase.Movement:
-        return CURSOR_COLORS.movement;
+        return state.selectedUnit ? CURSOR_COLORS.movingUnit : CURSOR_COLORS.movement;
 
       case Phase.Attack:
-        if (state.selectedUnit) {
-          // Attacker selected - check if cursor is on enemy
-          const unitAtCursor = state.getUnitAt({
-            x: this.cursorX,
-            y: this.cursorY,
-          });
-          if (unitAtCursor && unitAtCursor.owner !== state.currentPlayer) {
-            // Targeting enemy - red
-            return CURSOR_COLORS.attackTargeting;
-          }
-          // Attacker selected, not on enemy - light red
-          return CURSOR_COLORS.attackSelected;
-        }
-        // No attacker selected
-        return CURSOR_COLORS.attackSelecting;
+        return state.selectedUnit ? CURSOR_COLORS.attackSelected : CURSOR_COLORS.attackSelecting;
 
       case Phase.Fortification:
         return CURSOR_COLORS.fortification;
@@ -169,7 +154,7 @@ export class CursorRenderer {
 
   /**
    * Render attack range indicator.
-   * Shows full circular range and highlights enemy units within range.
+   * Use the same range and target checks as the attack handler.
    */
   renderAttackRange(
     ctx: CanvasRenderingContext2D,
@@ -177,7 +162,7 @@ export class CursorRenderer {
     viewportX: number,
     viewportY: number
   ): void {
-    if (!state.selectedUnit || state.phase !== Phase.Attack) return;
+    if (!state.selectedUnit || !canSelectAttacker(state, state.selectedUnit)) return;
 
     const range = UNIT_STATS[state.selectedUnit.type]!.range;
     const ax = state.selectedUnit.x;
@@ -189,8 +174,7 @@ export class CursorRenderer {
 
     for (let dy = -range; dy <= range; dy++) {
       for (let dx = -range; dx <= range; dx++) {
-        const dist = Math.sqrt(dx * dx + dy * dy);
-        if (dist <= range) {
+        if (isPositionInRange(state.selectedUnit, { x: ax + dx, y: ay + dy })) {
           const tx = ax + dx;
           const ty = ay + dy;
           const screenX = tx - viewportX;
@@ -209,33 +193,19 @@ export class CursorRenderer {
     }
     ctx.globalAlpha = 1.0;
 
-    // 2. Highlight enemy units in range (brighter outline)
-    ctx.strokeStyle = C64_COLORS.lightRed;
-    ctx.globalAlpha = 0.8;
+    // Outline exactly the units and structures the player can attack.
+    ctx.strokeStyle = C64_COLORS.white;
+    ctx.globalAlpha = 1;
     ctx.lineWidth = 1;
-
-    for (const unit of state.units) {
-      if (unit.owner === state.currentPlayer || unit.y === 255) continue;
-
-      const dx = unit.x - ax;
-      const dy = unit.y - ay;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-
-      if (dist <= range) {
-        const screenX = unit.x - viewportX;
-        const screenY = unit.y - viewportY;
-
-        if (screenX >= 0 && screenX < 40 && screenY >= 0 && screenY < 19) {
-          ctx.strokeRect(
-            screenX * this.tileSize + 0.5,
-            screenY * this.tileSize + 0.5,
-            this.tileSize - 1,
-            this.tileSize - 1
-          );
-        }
-      }
+    const targets = [
+      ...getValidAttackTargets(state, state.selectedUnit),
+      ...getValidStructureTargets(state, state.selectedUnit),
+    ];
+    for (const target of targets) {
+      const x = (target.x - viewportX) * this.tileSize;
+      const y = (target.y - viewportY) * this.tileSize;
+      ctx.strokeRect(x + 0.5, y + 0.5, this.tileSize - 1, this.tileSize - 1);
     }
-
     ctx.globalAlpha = 1.0;
   }
 

@@ -1,130 +1,49 @@
-// Combat system for Weltendaemmerung
-// Handles attack range, damage calculation, and combat resolution
-
-import { TerrainType, Unit, Coord } from '../types';
+import { Coord, Phase, Player, TerrainType, Unit } from '../types';
 import { GameState, GateState } from './GameState';
 import { UNIT_STATS } from '../data/units';
-import { GATE_POSITIONS } from '../data/gates';
+import { DAMAGE_BONUSES } from '../data/damage';
+import { findGateAt } from '../data/gates';
 import { checkVictory } from './VictoryChecker';
 
-/**
- * Check if an attacker can attack a target unit (Euclidean distance).
- */
-export function isInRange(attacker: Unit, target: Unit): boolean {
-  const stats = UNIT_STATS[attacker.type]!;
-  const dx = target.x - attacker.x;
-  const dy = target.y - attacker.y;
-  return Math.sqrt(dx * dx + dy * dy) <= stats.range;
-}
-
-/**
- * Check if a position is within range of an attacker.
- */
+// $13AE converts the nonnegative distance to an integer before comparing.
+// floor(sqrt(d2)) <= R is equivalent to d2 < (R + 1)^2.
 export function isPositionInRange(attacker: Unit, pos: Coord): boolean {
-  const stats = UNIT_STATS[attacker.type]!;
+  const range = UNIT_STATS[attacker.type]!.range;
   const dx = pos.x - attacker.x;
   const dy = pos.y - attacker.y;
-  return Math.sqrt(dx * dx + dy * dy) <= stats.range;
+  return dx * dx + dy * dy < (range + 1) ** 2;
 }
 
-/**
- * Check if an attacker can attack a target.
- * @returns true if attack is valid
- */
-export function canAttack(
-  state: GameState,
-  attacker: Unit,
-  target: Unit
-): boolean {
-  // Attacker must be alive
-  if (!state.isUnitAlive(attacker)) {
-    return false;
-  }
+export const isInRange = isPositionInRange;
 
-  // Attacker must not have already attacked this phase
-  if (attacker.hasAttacked) {
-    return false;
-  }
-
-  // Target must be alive
-  if (!state.isUnitAlive(target)) {
-    return false;
-  }
-
-  // Cannot attack own units
-  if (attacker.owner === target.owner) {
-    return false;
-  }
-
-  // Must be in range
-  if (!isInRange(attacker, target)) {
-    return false;
-  }
-
-  return true;
+export function canSelectAttacker(state: GameState, attacker: Unit): boolean {
+  return state.winner === null && state.phase === Phase.Attack &&
+    state.currentPlayer === attacker.owner && state.isUnitAlive(attacker) && !attacker.hasAttacked;
 }
 
-/**
- * Check if an attacker can attack a structure (gate/wall) at position.
- */
-export function canAttackStructure(
-  state: GameState,
-  attacker: Unit,
-  pos: Coord
-): boolean {
-  // Attacker must be alive
-  if (!state.isUnitAlive(attacker)) {
-    return false;
-  }
+export function canAttack(state: GameState, attacker: Unit, target: Unit): boolean {
+  return canSelectAttacker(state, attacker) && state.isUnitAlive(target) &&
+    attacker.owner !== target.owner && isInRange(attacker, target);
+}
 
-  // Attacker must not have already attacked this phase
-  if (attacker.hasAttacked) {
-    return false;
-  }
-
-  // Get attacker stats
+export function canAttackStructure(state: GameState, attacker: Unit, pos: Coord): boolean {
   const stats = UNIT_STATS[attacker.type]!;
+  if (!canSelectAttacker(state, attacker) || !stats.canAttackStructures ||
+      !isPositionInRange(attacker, pos) || state.getUnitAt(pos)) return false;
 
-  // Only certain units can attack structures
-  if (!stats.canAttackStructures) {
-    return false;
+  if (state.getTerrainAt(pos) === TerrainType.Gate) {
+    const gate = findGateAt(pos);
+    return gate?.territory === Player.Eldoin && !state.isGateDestroyed(gate.index);
   }
 
-  // Get terrain at position
-  const terrain = state.getTerrainAt(pos);
-
-  // Battering Ram can only attack gates, not walls
-  if (stats.canAttackGatesOnly && terrain !== TerrainType.Gate) {
-    return false;
-  }
-
-  // Must be a gate or wall
-  if (terrain !== TerrainType.Gate && terrain !== TerrainType.Wall) {
-    return false;
-  }
-
-  // Must be in range
-  if (!isPositionInRange(attacker, pos)) {
-    return false;
-  }
-
-  return true;
+  // $1F1C maps fortress pieces and $72 to action 9. $73 displays the
+  // same name but has action 10, which $134C never accepts.
+  const tile = state.getTerrainCode(pos);
+  return !stats.canAttackGatesOnly && (tile < 0x69 || tile === 0x72);
 }
 
-/**
- * Calculate damage for an attack.
- * Damage = base attack + random modifier (0-4).
- * Distribution: 0(12.5%), 1(25%), 2(25%), 3(25%), 4(12.5%)
- */
-export function calculateDamage(attackerType: number): number {
-  const stats = UNIT_STATS[attackerType]!;
-  const baseAttack = stats.attack;
-
-  // Weighted distribution for modifier
-  const modifierTable = [0, 1, 1, 2, 2, 3, 3, 4];
-  const modifier = modifierTable[Math.floor(Math.random() * 8)]!;
-
-  return baseAttack + modifier;
+export function calculateDamage(attackerType: number, index = 0): number {
+  return UNIT_STATS[attackerType]!.attack + DAMAGE_BONUSES[index & 0xFF]!;
 }
 
 /**
@@ -166,7 +85,8 @@ export function attackUnit(
     return { damage: 0, destroyed: false };
   }
 
-  const damage = calculateDamage(attacker.type);
+  const damage = calculateDamage(attacker.type, state.damageIndex);
+  state.damageIndex = (state.damageIndex + 1) & 0xFF;
   const destroyed = applyDamage(state, target, damage);
 
   // Mark unit as having attacked (each unit can only attack once per phase)
@@ -189,22 +109,14 @@ export function attackStructure(
     return false;
   }
 
-  // Find gate index at this position
-  const gateIndex = GATE_POSITIONS.findIndex(
-    (g) => g.pos.x === pos.x && g.pos.y === pos.y
-  );
-
-  if (gateIndex !== -1) {
-    // Mark gate as destroyed (becomes Pavement)
-    state.setGateState(gateIndex, GateState.Destroyed);
-
-    // Mark unit as having attacked (each unit can only attack once per phase)
-    attacker.hasAttacked = true;
-
-    return true;
+  const gate = findGateAt(pos);
+  if (gate) {
+    state.setGateState(gate.index, GateState.Destroyed);
+  } else {
+    state.destroyWall(pos);
   }
-
-  return false;
+  attacker.hasAttacked = true;
+  return true;
 }
 
 /**

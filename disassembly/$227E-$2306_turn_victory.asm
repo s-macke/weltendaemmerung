@@ -5,38 +5,36 @@
 ; Handles turn progression and game ending conditions:
 ; - Turn counter increment (BCD format)
 ; - Turn display on screen
-; - Victory check at turn 15
-; - Player selection for next action
+; - Eldoin victory after 15 complete rounds
+; - Continue or save at the end of a non-final round
 ; =============================================================================
 
 ; -----------------------------------------------------------------------------
-; sub_227E - Turn Counter Display and Victory Check
+; complete_round_227E - Turn Counter Display and Victory Check
 ; -----------------------------------------------------------------------------
-; Increments turn counter (BCD format), displays it on screen,
-; and checks for game end at turn 15.
-;
-; Turn counter is stored at $4FFF in BCD format.
-; Game ends when turn reaches $15 (15 decimal).
+; $4FFF counts completed rounds in BCD, starting at zero. Called only
+; after Dailor's gate phase. Display the new value and check for $15.
+; Values $01-$14 offer WEITER or SAVE GAME before the next round.
 ; -----------------------------------------------------------------------------
-sub_227E:
-        LDA $4FFF               ; STATE_TURN_COUNTER - Load current turn counter
+complete_round_227E:
+        LDA $4FFF               ; STATE_TURN_COUNTER (completed rounds, BCD)
         SED                     ; Enable decimal mode
         CLC
         ADC #$01                ; BCD add: turn = turn + 1 (e.g., $09 + $01 = $10)
-        STA $4FFF               ; Store incremented turn
+        STA $4FFF               ; Store completed rounds
         CLD                     ; Disable decimal mode
-        PHA                     ; Save turn for victory check
-        LDX #$16                ; Screen column for turn display
+        PHA                     ; Save completed count for limit test
+        LDX #$16                ; First status row to clear (22-24)
 
 L228C:
-        JSR $E9FF               ; KERNAL: Set cursor position
+        JSR KERNAL_CLEAR_ROW    ; $E9FF
         INX
         CPX #$19
         BNE L228C
         LDX #$16
         LDY #$10
-        JSR $E50C               ; KERNAL: Clear screen region
-        LDA $4FFF
+        JSR KERNAL_SET_CURSOR   ; $E50C
+        LDA $4FFF               ; STATE_TURN_COUNTER (completed rounds, BCD)
         JSR sub_1F90            ; Display turn number
         LDX #$63
         JSR sub_1E8B            ; Print turn label string
@@ -44,29 +42,29 @@ L228C:
         CMP #$15                ; Is it turn 15?
         BNE L22B1               ; No, continue game
         STA $034F               ; ACTION_UNIT - store for victory screen
-        JMP loc_1456            ; Jump to victory/game end routine
+        JMP show_victory_1456   ; Jump to victory/game end routine
 
 ; -----------------------------------------------------------------------------
-; L22B1 - Continue Game / Player Selection
+; L22B1 - Continue or save the game
 ; -----------------------------------------------------------------------------
-; Displays prompts for player selection and waits for input.
+; WEITER returns to the game. SAVE GAME branches to the disk routine.
 ; -----------------------------------------------------------------------------
 L22B1:
         LDX #$17
         LDY #$10
-        JSR $E50C
+        JSR KERNAL_SET_CURSOR
         LDX #$36
-        JSR sub_1E8B            ; Print prompt string
+        JSR sub_1E8B            ; WEITER
         LDX #$18
         LDY #$0E
-        JSR $E50C
+        JSR KERNAL_SET_CURSOR
         LDX #$3D
-        JSR sub_1E8B            ; Print second prompt
+        JSR sub_1E8B            ; SAVE GAME
 
 ; -----------------------------------------------------------------------------
-; L22C9 - Player Selection Input Loop
+; L22C9 - Continue / save input loop
 ; -----------------------------------------------------------------------------
-; Handles cursor display and joystick input for player selection.
+; Joystick 1 selects WEITER (up) or SAVE GAME (down). Fire confirms.
 ; Displays '>' cursor at selected option.
 ; -----------------------------------------------------------------------------
 L22C9:
@@ -78,7 +76,7 @@ L22C9:
         STA $C3CC               ; Screen position for option 2
 
 loc_22D8:
-        LDA CIA1_PRB            ; Read joystick port
+        LDA CIA1_PRB            ; Joystick 1 ($DC01)
         TAX
         AND #$01                ; Check UP direction
         BEQ L22C9               ; If pressed, reset to option 1
@@ -107,5 +105,5 @@ L22ED:
 L22FF:
         LDA $C3A4               ; Check if cursor at option 1
         CMP #$3E
-        BNE loc_2307            ; If not, option 2 was selected
-        RTS                     ; Return (option 1 selected)
+        BNE loc_2307            ; SAVE GAME
+        RTS                     ; WEITER

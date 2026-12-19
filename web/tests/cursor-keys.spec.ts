@@ -1,174 +1,74 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 
-test.describe('Cursor Key Navigation', () => {
+// Compare the actual map pixels, independent of the CRT overlay, title fade
+// and screenshot timing. Wait for the input handler's scheduled redraw.
+async function mapPixels(page: Page) {
+  return page.locator('#game-canvas').evaluate(async (canvas: HTMLCanvasElement) => {
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    return canvas.toDataURL();
+  });
+}
+
+test.describe('Cursor key navigation', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
-    // Wait for tiles to load
-    await page.waitForFunction(() => {
-      const logs = (window as any).__loadedTiles;
-      return document.querySelector('#game-canvas') !== null;
+    await expect(page.locator('#start-button')).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#game-canvas')).toBeVisible();
+    await expect(page.locator('#unit-info')).toHaveText('Commander');
+  });
+
+  test('a rectangular scrolling route returns to the original map and cursor', async ({ page }) => {
+    const start = await mapPixels(page);
+    let previous = start;
+    for (const key of ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp']) {
+      for (let i = 0; i < 3; i++) await page.keyboard.press(key);
+      const current = await mapPixels(page);
+      expect(current === previous).toBe(false);
+      previous = current;
+    }
+    expect(previous === start).toBe(true);
+    await expect(page.locator('#unit-info')).toHaveText('Commander');
+  });
+
+  for (const [direction, back, limit] of [
+    ['ArrowRight', 'ArrowLeft', 40],
+    ['ArrowDown', 'ArrowUp', 21],
+  ] as const) {
+    test(`${direction} scrolls by one column or row`, async ({ page }) => {
+      const start = await mapPixels(page);
+      await page.keyboard.press(direction);
+      expect(await mapPixels(page) === start).toBe(false);
     });
-    // Give time for initial render
-    await page.waitForTimeout(500);
-  });
 
-  test('arrow keys should scroll the viewport', async ({ page }) => {
-    const canvas = page.locator('#game-canvas');
-    await expect(canvas).toBeVisible();
+    test(`${back} scrolls back one column or row`, async ({ page }) => {
+      const start = await mapPixels(page);
+      await page.keyboard.press(direction);
+      const next = await mapPixels(page);
+      await page.keyboard.press(direction);
+      expect(await mapPixels(page) === next).toBe(false);
+      await page.keyboard.press(back);
+      expect(await mapPixels(page) === next).toBe(true);
+      await page.keyboard.press(back);
+      expect(await mapPixels(page) === start).toBe(true);
+    });
 
-    // Focus the page to receive keyboard events
-    await canvas.click();
+    test(`${back} stops at the near edge`, async ({ page }) => {
+      const start = await mapPixels(page);
+      await page.keyboard.press(back);
+      expect(await mapPixels(page) === start).toBe(true);
+    });
 
-    // Get initial viewport position by evaluating the global variables
-    const getViewport = () => page.evaluate(() => ({
-      x: (window as any).viewportX ?? 0,
-      y: (window as any).viewportY ?? 0
-    }));
-
-    // We need to expose viewport variables - let's check via screenshot comparison instead
-    // Take a screenshot before pressing keys
-    const screenshotBefore = await canvas.screenshot();
-
-    // Press ArrowRight multiple times to ensure visible change
-    await page.keyboard.press('ArrowRight');
-    await page.keyboard.press('ArrowRight');
-    await page.keyboard.press('ArrowRight');
-    await page.waitForTimeout(100);
-
-    const screenshotAfterRight = await canvas.screenshot();
-
-    // Screenshots should be different after scrolling right
-    expect(screenshotBefore.equals(screenshotAfterRight)).toBe(false);
-
-    // Press ArrowDown multiple times
-    await page.keyboard.press('ArrowDown');
-    await page.keyboard.press('ArrowDown');
-    await page.keyboard.press('ArrowDown');
-    await page.waitForTimeout(100);
-
-    const screenshotAfterDown = await canvas.screenshot();
-
-    // Should be different from the right-scroll state
-    expect(screenshotAfterRight.equals(screenshotAfterDown)).toBe(false);
-
-    // Press ArrowLeft to go back
-    await page.keyboard.press('ArrowLeft');
-    await page.keyboard.press('ArrowLeft');
-    await page.keyboard.press('ArrowLeft');
-    await page.waitForTimeout(100);
-
-    const screenshotAfterLeft = await canvas.screenshot();
-    expect(screenshotAfterDown.equals(screenshotAfterLeft)).toBe(false);
-
-    // Press ArrowUp to go back
-    await page.keyboard.press('ArrowUp');
-    await page.keyboard.press('ArrowUp');
-    await page.keyboard.press('ArrowUp');
-    await page.waitForTimeout(100);
-
-    const screenshotAfterUp = await canvas.screenshot();
-    expect(screenshotAfterLeft.equals(screenshotAfterUp)).toBe(false);
-
-    // After going right 3, down 3, left 3, up 3 we should be back at start
-    // Compare with original - should be the same (or very close)
-    expect(screenshotBefore.equals(screenshotAfterUp)).toBe(true);
-  });
-
-  test('ArrowRight key scrolls viewport right', async ({ page }) => {
-    const canvas = page.locator('#game-canvas');
-    await canvas.click();
-
-    const before = await canvas.screenshot();
-
-    await page.keyboard.press('ArrowRight');
-    await page.waitForTimeout(50);
-
-    const after = await canvas.screenshot();
-
-    expect(before.equals(after)).toBe(false);
-  });
-
-  test('ArrowLeft key scrolls viewport left (when not at edge)', async ({ page }) => {
-    const canvas = page.locator('#game-canvas');
-    await canvas.click();
-
-    // First scroll right to have room to scroll left
-    await page.keyboard.press('ArrowRight');
-    await page.keyboard.press('ArrowRight');
-    await page.waitForTimeout(50);
-
-    const before = await canvas.screenshot();
-
-    await page.keyboard.press('ArrowLeft');
-    await page.waitForTimeout(50);
-
-    const after = await canvas.screenshot();
-
-    expect(before.equals(after)).toBe(false);
-  });
-
-  test('ArrowDown key scrolls viewport down', async ({ page }) => {
-    const canvas = page.locator('#game-canvas');
-    await canvas.click();
-
-    const before = await canvas.screenshot();
-
-    await page.keyboard.press('ArrowDown');
-    await page.waitForTimeout(50);
-
-    const after = await canvas.screenshot();
-
-    expect(before.equals(after)).toBe(false);
-  });
-
-  test('ArrowUp key scrolls viewport up (when not at edge)', async ({ page }) => {
-    const canvas = page.locator('#game-canvas');
-    await canvas.click();
-
-    // First scroll down to have room to scroll up
-    await page.keyboard.press('ArrowDown');
-    await page.keyboard.press('ArrowDown');
-    await page.waitForTimeout(50);
-
-    const before = await canvas.screenshot();
-
-    await page.keyboard.press('ArrowUp');
-    await page.waitForTimeout(50);
-
-    const after = await canvas.screenshot();
-
-    expect(before.equals(after)).toBe(false);
-  });
-
-  test('viewport does not scroll left past edge', async ({ page }) => {
-    const canvas = page.locator('#game-canvas');
-    await canvas.click();
-
-    // We start at (0,0), so pressing left should have no effect
-    const before = await canvas.screenshot();
-
-    await page.keyboard.press('ArrowLeft');
-    await page.waitForTimeout(50);
-
-    const after = await canvas.screenshot();
-
-    // Should be the same since we're at the left edge
-    expect(before.equals(after)).toBe(true);
-  });
-
-  test('viewport does not scroll up past edge', async ({ page }) => {
-    const canvas = page.locator('#game-canvas');
-    await canvas.click();
-
-    // We start at (0,0), so pressing up should have no effect
-    const before = await canvas.screenshot();
-
-    await page.keyboard.press('ArrowUp');
-    await page.waitForTimeout(50);
-
-    const after = await canvas.screenshot();
-
-    // Should be the same since we're at the top edge
-    expect(before.equals(after)).toBe(true);
-  });
+    test(`${direction} reaches the far edge and stops there`, async ({ page }) => {
+      for (let i = 1; i < limit; i++) await page.keyboard.press(direction);
+      const before = await mapPixels(page);
+      await page.keyboard.press(direction);
+      const edge = await mapPixels(page);
+      expect(edge === before).toBe(false);
+      await page.keyboard.press(direction);
+      expect(await mapPixels(page) === edge).toBe(true);
+      await page.keyboard.press(back);
+      expect(await mapPixels(page) === before).toBe(true);
+    });
+  }
 });

@@ -1,183 +1,63 @@
-# Program Flow and Turn Structure
+# Program flow and turn structure
 
-This document describes the program flow, turn structure, and state machine of Weltendämmerung.
-
-## High-Level Program Flow
+## High-level program flow
 
 ```mermaid
 flowchart TD
-    START[BASIC SYS 2061] --> INIT[Hardware Initialization<br/>$080D]
-    INIT --> MEMCOPY[Copy ROM $D000-$DFFF<br/>to $E000-$EFFF]
-    MEMCOPY --> CHARSET[Load Custom Charset<br/>sub_15CD]
-    CHARSET --> MENU[Display Main Menu<br/>sub_0BF3]
-
-    MENU --> F1{F1 or F3?}
-    F1 -->|F1 - Load Game| LOAD[Load Saved Game<br/>sub_2364]
-    F1 -->|F3 - New Game| NEWGAME[Initialize Map<br/>sub_1721]
-
-    LOAD --> SETUP
-    NEWGAME --> INITUNITS[Place Units on Map<br/>sub_0FAC]
-    INITUNITS --> SETUP[Setup Game Display<br/>Music, Sprites, IRQ]
-
-    SETUP --> GAMELOOP[Main Game Loop<br/>loc_088D]
-
-    GAMELOOP --> INPUT{Joystick Input}
-    INPUT -->|No Input| IDLE[Idle Animation<br/>sub_12C0]
-    IDLE --> GAMELOOP
-
-    INPUT -->|Fire Button| FIREACTION[Fire Button Handler<br/>sub_0ECF]
-    INPUT -->|Direction| MOVECURSOR[Move Cursor Sprite<br/>L08ED/L0911/L092E/L096F]
-
-    FIREACTION --> UNITSELECT{Unit at Cursor?}
-    UNITSELECT -->|Yes - Own Unit| SELECT[Select Unit<br/>Store in $0350-0352]
-    UNITSELECT -->|Yes - Enemy| COMBAT[Combat Check<br/>sub_12EE]
-    UNITSELECT -->|No| DESELECT[Deselect / Place Unit]
-
-    SELECT --> GAMELOOP
-    DESELECT --> GAMELOOP
-    COMBAT --> RESOLVE[Resolve Combat<br/>$1328-13FD]
-
-    RESOLVE --> DESTROYED{Unit Destroyed?}
-    DESTROYED -->|Yes| CHECKWIN[Check Victory]
-    DESTROYED -->|No| GAMELOOP
-
-    CHECKWIN --> VICTORY{Victory<br/>Condition Met?}
-    VICTORY -->|Yes| ENDGAME[Victory Screen<br/>loc_1456]
-    VICTORY -->|No| GAMELOOP
-
-    MOVECURSOR --> MOVEVALID[Validate Movement<br/>sub_0A70]
-    MOVEVALID --> TERRAIN[Check Terrain<br/>sub_0B10]
-    TERRAIN --> DEDUCT[Deduct Movement<br/>L0B01]
-    DEDUCT --> GAMELOOP
+    Start[SYS 2061] --> Init[Clear state, prepare graphics and show title]
+    Init --> Choice{Title choice}
+    Choice -->|F3| New[Decode map and place 292 units]
+    Choice -->|F1| Load[Load saved round from device 8]
+    New --> Play[Reveal map and initialize cursor]
+    Load --> Play
+    Play --> Input[Read active joystick]
+    Input -->|Direction| Move[Move cursor or selected unit]
+    Move -->|Dailor reaches western edge| Win[Victory display]
+    Move -->|Continue| Input
+    Input -->|Fire alone| End{Uncovered ENDE?}
+    End -->|No| Action[Movement selection, attack or gate action]
+    Action -->|Combat victory| Win
+    Action -->|Continue| Input
+    End -->|Yes| Advance[Advance one slot]
+    Advance -->|Same round| Input
+    Advance -->|Sixth slot ended| Round[Restore movement and increment rounds]
+    Round -->|15 completed| Win
+    Round -->|1 to 14 completed| Menu[Continue or save]
+    Menu --> Input
+    Win -->|Key| Init
 ```
 
-## Turn Structure State Machine
+The BASIC stub at `$0801` enters [initialization](../disassembly/$080D-$0884_initialization.asm) at `$080D`. Startup clears both `CURRENT_PLAYER` and `GAME_STATE`. The [title screen](title_screen.md) offers F3 for a new game and F1 to load. After setting the gameplay IRQ, a successful load skips map expansion and unit placement. Both paths start with Eldoin's movement phase.
 
-The game uses a 6-state turn system controlled by two variables:
-- `$034A` - GAME_STATE (phase: 0, 1, or 2)
-- `$0347` - CURRENT_PLAYER (0 = Eldoin, 1 = Dailor)
+## Input and dispatch
 
-Combined state = `(GAME_STATE * 2) + CURRENT_PLAYER + 1`
+- `$088D` indexes `$DC00` by `CURRENT_PLAYER XOR 1`. Eldoin uses joystick port 1 (`$DC01`), Dailor port 2 (`$DC00`). A direction plus fire speeds up movement. Releasing the joystick clears `PREV_JOY`. Fire alone is debounced.
+- `$0ECF` reads the visible action via `$1F1C`. Action 4 (`$6D`) ends the active player's current phase **before** the phase-specific checks. There are four [ENDE corners](map.md#meadow-variation). A unit on a corner covers it.
+- Otherwise, phase 0 toggles movement selection at `$12B1`, phase 1 calls `$12EE` for attack selection or resolution and phase 2 checks gate territory using X at `$0EE0`. The direction path at `$08BC` is separate. It permits cursor scrolling in every phase.
 
-### The Three Phases (German names from game text)
+## Phase sequence
 
-1. **Bewegungsphase** (Movement Phase) - Phase 0
-   - Full movement points available
-   - Units can move and reposition
+A **round** contains six slots. `$034A` holds the phase (0–2) and `$0347` holds the active player (0 Eldoin, 1 Dailor). [`end_phase_1EA8`](../disassembly/$1E8B-$2012_display_terrain.asm) calculates `2 * phase + player + 1`. The number in the first column is the value when **leaving** that slot.
 
-2. **Angriffsphase** (Attack Phase) - Phase 1
-   - Movement restricted to 1 point per unit
-   - Combat actions enabled
+| Slot | Player | Phase | On completion |
+|-----:|--------|-------|---------------|
+| 1 | Eldoin | 0 · [Bewegungsphase](movement.md) | Dailor moves |
+| 2 | Dailor | 0 · Bewegungsphase | `$20D3` sets field 3 to one for all records, Eldoin attacks |
+| 3 | Eldoin | 1 · [Angriffsphase](attack.md) | `$20D3` repeats the reset, Dailor attacks |
+| 4 | Dailor | 1 · Angriffsphase | Eldoin operates gates |
+| 5 | Eldoin | 2 · [Torphase](torphase.md) | Dailor operates gates |
+| 6 | Dailor | 2 · Torphase | `$20C0` restores movement, `$227E` completes the round |
 
-3. **Torphase** (Gate Phase) - Phase 2
-   - Players can toggle gates at 13 fixed positions on the map
-   - Eldoin (X < 60): Closes gates → Wall ($71)
-   - Dailor (X >= 60): Opens gates → Meadow ($69)
-   - 10 gate positions in Eldoin's territory, 3 in Dailor's
+Field 3 of a [unit record](units.md#unit-data-structure) holds movement points in phase 0 and attacks remaining in phase 1. A successful attack writes zero, so the unit cannot attack twice in the same phase. The phase check at `$0A70` prevents moving units during phases 1 and 2. Field 4 holds maximum movement throughout.
 
-```mermaid
-stateDiagram-v2
-    [*] --> P1_Move: Game Start
+For a new round the next slot index becomes zero. `$1ECE` stores its low bit as player and shifts right once for the phase. It then plays the transition sound, restores the cursor to screen cell `(20,13)` and redraws the [status](screen_display.md). The scroll position can persist across that cursor reset.
 
-    P1_Move: Bewegungsphase - Eldoin
-    P1_Move: Full movement points
+## Round boundary
 
-    P2_Move: Bewegungsphase - Dailor
-    P2_Move: Full movement points
+`$4FFF` counts **completed rounds** in packed BCD. It starts at zero. After Dailor's gate phase, `$227E` increments it and displays the completed round. Values `$01–$14` lead to the `WEITER` / `SAVE GAME` prompt at `$22B1`. Joystick **port 1** selects with up or down and confirms with fire. `$22FF` checks for the arrow next to `WEITER`, returning if present or entering [disk save](save_format.md) if absent. After either choice play continues with Eldoin.
 
-    P1_Attack: Angriffsphase - Eldoin
-    P1_Attack: Movement = 1, Combat enabled
+When the count reaches `$15`, Eldoin wins. The browser skips the disk prompt and offers **End Turn** or **Space** in addition to the uncovered corners. Each advances one slot. The displayed round runs from 1 through 15.
 
-    P2_Attack: Angriffsphase - Dailor
-    P2_Attack: Movement = 1, Combat enabled
+## Victory conditions
 
-    P1_Gate: Torphase - Eldoin
-    P1_Gate: Close gates (X < 60)
-
-    P2_Gate: Torphase - Dailor
-    P2_Gate: Open gates (X >= 60)
-
-    P1_Move --> P2_Move: End Turn
-    P2_Move --> P1_Attack: End Turn
-    P1_Attack --> P2_Attack: End Turn
-    P2_Attack --> P1_Gate: End Turn
-    P1_Gate --> P2_Gate: End Turn
-    P2_Gate --> P1_Move: New Round<br/>Reset Movement<br/>Increment Turn
-
-    note right of P2_Gate
-        Turn counter incremented
-        (BCD at $4FFF)
-        Check for Turn 15
-    end note
-```
-
-## Turn Phase Details
-
-### State Transitions (loc_1EA8)
-
-| Combined State | Phase | Player     | German Name    | Action                                  |
-|----------------|-------|------------|----------------|-----------------------------------------|
-| 1              | 0     | 0 (Eldoin) | Bewegungsphase | Movement phase, full points             |
-| 2              | 0     | 1 (Dailor) | Bewegungsphase | Movement phase, set movement=1 for next |
-| 3              | 1     | 0 (Eldoin) | Angriffsphase  | Attack phase, movement=1                |
-| 4              | 1     | 1 (Dailor) | Angriffsphase  | Attack phase                            |
-| 5              | 2     | 0 (Eldoin) | Torphase       | Fortification phase                     |
-| 6              | 2     | 1 (Dailor) | Torphase       | End round, reset, increment turn        |
-
-### Movement Point Reset
-
-At the end of each round (state 6 → 1), the game:
-1. Calls `sub_20C0` - Resets all units' movement points (B current = B max)
-2. Calls `sub_227E` - Increments turn counter and checks for game end
-
-### Attack Phase Restrictions
-
-When entering states 2 or 3, `sub_20D3` sets all units' movement points to 1, limiting movement during attack phases.
-
-### Gate Phase (Torphase) Details
-
-Players can toggle gates at 13 fixed positions. Code at `L0F06` in `$0F06-$0FAB_torphase.asm`.
-
-```mermaid
-flowchart TD
-    START[Fire Button in Phase 2] --> CHECKSIDE{Check Territory}
-
-    CHECKSIDE -->|Eldoin & X < 60| CHECKPOS1[Check Position]
-    CHECKSIDE -->|Dailor & X >= 60| CHECKPOS2[Check Position]
-    CHECKSIDE -->|Wrong Territory| DENIED[Action Denied]
-
-    CHECKPOS1 --> VALIDPOS{Fixed Gate Position?}
-    CHECKPOS2 --> VALIDPOS
-
-    VALIDPOS -->|No| DENIED
-    VALIDPOS -->|Yes| CHECKGATE{Current Terrain}
-
-    CHECKGATE -->|Gate| TOGGLE[Toggle Gate]
-    CHECKGATE -->|Other| MOUNTAIN[Place Mountain $6F]
-
-    TOGGLE --> PLAYER{Player}
-    PLAYER -->|Eldoin| WALL[Close: Wall $71]
-    PLAYER -->|Dailor| MEADOW[Open: Meadow $69]
-
-    WALL --> DONE[Update Display]
-    MEADOW --> DONE
-    MOUNTAIN --> DONE
-```
-
-**Fixed Gate Positions:** 13 predefined locations (coordinates at $0F5D/$0F6A)
-- 10 gates in Eldoin's territory (X < 60)
-- 3 gates in Dailor's territory (X >= 60)
-
-**Gate Actions:**
-- Eldoin closes gates: Gate ($6F) → Wall ($71)
-- Dailor opens gates: Gate ($6F) → Meadow ($69)
-
-## Victory Conditions
-
-*See [victory_conditions.md](victory_conditions.md) for detailed victory condition mechanics, code locations, and game balance analysis.*
-
-| Condition           | Winner | Trigger                            |
-|---------------------|--------|------------------------------------|
-| Turn Limit          | Eldoin | Turn counter reaches 15            |
-| Commander Destroyed | Dailor | Eldoin's Feldherr unit eliminated  |
-| Army Annihilation   | Eldoin | All Dailor units destroyed         |
+Dailor wins immediately on reaching the western edge with a unit or destroying Eldoin's Feldherr. Eldoin wins by eliminating all Dailor units or surviving all 15 rounds. See [the four paths to `$1456`](victory_conditions.md).

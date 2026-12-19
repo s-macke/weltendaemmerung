@@ -40,7 +40,7 @@ sub_1E9A:
         JMP sub_1E9A
 
 ; -----------------------------------------------------------------------------
-; loc_1EA8 - Game Phase and Turn Transition
+; end_phase_1EA8 - Game Phase and Turn Transition
 ; -----------------------------------------------------------------------------
 ; Manages the 6-state turn system. Each round has 3 phases x 2 players:
 ;
@@ -49,16 +49,16 @@ sub_1E9A:
 ; | State | Phase | Player  | German Name      | Description                    |
 ; |-------|-------|---------|------------------|--------------------------------|
 ; |   1   |   0   | Eldoin | Bewegungsphase   | Movement, full points          |
-; |   2   |   0   | Dailor  | Bewegungsphase   | Movement, then restrict to 1   |
-; |   3   |   1   | Eldoin | Angriffsphase    | Attack phase, movement = 1     |
-; |   4   |   1   | Dailor  | Angriffsphase    | Attack phase                   |
+; |   2   |   0   | Dailor  | Bewegungsphase   | Movement, then reset attacks   |
+; |   3   |   1   | Eldoin | Angriffsphase    | One attack per unit             |
+; |   4   |   1   | Dailor  | Angriffsphase    | One attack per unit            |
 ; |   5   |   2   | Eldoin | Torphase         | Fortification phase            |
 ; |   6   |   2   | Dailor  | Torphase         | End round, reset, inc turn     |
 ;
 ; State 6 triggers: Reset all movement points, increment turn counter
-; States 2,3 trigger: Set all movement points to 1 (attack restriction)
+; Leaving states 2 and 3 resets one attack per unit ($20D3).
 ; -----------------------------------------------------------------------------
-loc_1EA8:
+end_phase_1EA8:
         LDA $034A               ; GAME_STATE (game phase: 0, 1, or 2)
         ASL A                   ; phase * 2
         CLC
@@ -67,9 +67,9 @@ loc_1EA8:
         CMP #$06                ; End of round (State 6)?
         BNE L1EC1
         ; State 6: End of round - reset movement and increment turn
-        JSR sub_20C0            ; Reset all units' movement (B = B_max)
-        JSR sub_227E            ; Increment turn counter, check victory
-        LDA #$00                ; Reset to state 0
+        JSR restore_movement_20C0 ; Reset all units' movement (B = B_max)
+        JSR complete_round_227E ; Count completed round and check limit
+        LDA #$00                ; Next player and phase both zero
         JMP loc_1ECE
 
 L1EC1:
@@ -80,9 +80,9 @@ L1EC1:
         BNE loc_1ECE
 
 L1EC9:
-        ; States 2,3: Restrict movement to 1 for attack phase
+        ; Leaving states 2 and 3 starts the next attack phase
         PHA
-        JSR sub_20D3            ; Set all units' movement to 1
+        JSR reset_attacks_20D3  ; Set attack allowance to one
         PLA
 
 loc_1ECE:
@@ -94,7 +94,7 @@ loc_1ECE:
         LSR A                   ; Extract phase (bits 1-2)
         STA $034A               ; GAME_STATE (0=Bewegung, 1=Angriff, 2=Tor)
         JSR sub_1F69            ; Play phase transition sound
-        JSR sub_1C35            ; Update display
+        JSR sub_1C35            ; Reset cursor sprite at column 20, row 13
         JMP sub_1D0E            ; Display phase/player info
 
 ; -----------------------------------------------------------------------------
@@ -112,7 +112,7 @@ sub_1EE2:
         BCS L1F14               ; No, it's a unit - handle separately
         PHA
         LDX #$18
-        JSR $E9FF               ; KERNAL: set cursor position
+        JSR KERNAL_CLEAR_ROW    ; $E9FF
         PLA
 
 loc_1EF1:
@@ -120,9 +120,9 @@ loc_1EF1:
         LDA $1D39,X             ; Load string offset for terrain index X
         PHA
         LDX #$17
-        JSR $E9FF
+        JSR KERNAL_CLEAR_ROW
         LDY #$0F
-        JSR $E50C
+        JSR KERNAL_SET_CURSOR
         PLA
         TAX
         JSR sub_1E9A
@@ -151,7 +151,7 @@ L1F14:
 ;   Char $6A -> Index 1 -> Wiese (Meadow) variant 2
 ;   Char $6B -> Index 2 -> Fluss (River)
 ;   Char $6C -> Index 3 -> Wald (Forest)
-;   Char $6D -> Index 4 -> Ende (End Marker)
+;   Char $6D -> Index 4 -> Ende (End phase)
 ;   Char $6E -> Index 5 -> Sumpf (Swamp)
 ;   Char $6F -> Index 6 -> Tor (Gate)
 ;   Char $70 -> Index 7 -> Gebirge (Mountains)
@@ -159,7 +159,7 @@ L1F14:
 ;   Char $72 -> Index 9 -> Mauer (Wall)
 ;   Char $73 -> Index 10 -> Mauer (Wall)
 ;   Char < $69 -> Index 9 (default: Mauer/Wall)
-;   Char >= $74 -> Unit types (unit_type = char - $74)
+;   Char $74-$83 -> Index $0B-$1A (unit type = index - $0B)
 ;
 ; Output: A = terrain/unit index, stored in $034F
 ; -----------------------------------------------------------------------------
@@ -170,28 +170,28 @@ sub_1F1C:
         LSR A
         LSR A
         LSR A                   ; Divide by 8 for tile row
-        STA $A7
+        STA $A7                 ; TEMP_SPRITE_Y (sprite row)
         LDA VIC_SP0X            ; Get sprite X position (low byte)
-        STA $A8
+        STA $A8                 ; TEMP_SPRITE_X (sprite X, converted to column)
         LDA VIC_SPXMSB          ; Get sprite X MSB
         AND #$01
-        STA $A9
-        LDA $A8
+        STA $A9                 ; TEMP_SPRITE_MSB (sprite X high bit)
+        LDA $A8                 ; TEMP_SPRITE_X (sprite X, converted to column)
         SEC
         SBC #$16                ; Subtract screen offset
-        STA $A8
-        LDA $A9
+        STA $A8                 ; TEMP_SPRITE_X (sprite X, converted to column)
+        LDA $A9                 ; TEMP_SPRITE_MSB (sprite X high bit)
         SBC #$00
-        STA $A9
-        LSR $A9
-        ROR $A8
-        LSR $A8
+        STA $A9                 ; TEMP_SPRITE_MSB (sprite X high bit)
+        LSR $A9                 ; TEMP_SPRITE_MSB (sprite X high bit)
+        ROR $A8                 ; TEMP_SPRITE_X (sprite X, converted to column)
+        LSR $A8                 ; TEMP_SPRITE_X (sprite X, converted to column)
         LSR $A8                 ; Divide by 8 for tile column
-        LDA $A7
+        LDA $A7                 ; TEMP_SPRITE_Y (sprite row)
         CLC
         ADC $0341               ; SCROLL_Y (map scroll Y)
         STA $034C               ; CURSOR_MAP_Y (cursor Y on map)
-        LDA $A8
+        LDA $A8                 ; TEMP_SPRITE_X (sprite X, converted to column)
         ADC $0340               ; SCROLL_X (map scroll X)
         STA $034B               ; CURSOR_MAP_X (cursor X on map)
         JSR sub_1F77
@@ -206,7 +206,7 @@ L1F65:
         RTS
 
 ; -----------------------------------------------------------------------------
-; sub_1F69 - Sound and Display Update
+; sub_1F69 - Phase transition sound
 ; -----------------------------------------------------------------------------
 sub_1F69:
         JSR sub_209C
@@ -217,21 +217,21 @@ sub_1F69:
         RTS
 
 ; -----------------------------------------------------------------------------
-; sub_1F77 - Get Screen Position from Map Coordinates
+; sub_1F77 - Use sprite cell ($A7 row, $A8 column) for screen and color pointers
 ; -----------------------------------------------------------------------------
 sub_1F77:
-        LDX $A7
-        JSR $E9F0
-        JSR $EA24
-        LDY $A8
+        LDX $A7                 ; TEMP_SPRITE_Y (sprite row)
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
+        LDY $A8                 ; TEMP_SPRITE_X (sprite X, converted to column)
         RTS
 
 ; -----------------------------------------------------------------------------
-; sub_1F82 - Combined Sound and Display
+; sub_1F82 - Gate action sounds
 ; -----------------------------------------------------------------------------
 sub_1F82:
         JSR sub_2263
-        JMP loc_2178
+        JMP sub_2178
 
 ; -----------------------------------------------------------------------------
 ; sub_1F88 - Print Character with Equals Sign
@@ -271,7 +271,7 @@ L1F9D:
 ; -----------------------------------------------------------------------------
 ; Shows unit stats in order: R B A V
 ;   R = Reichweite (Range) - from $1027 table (constant)
-;   B = Bewegung (Movement) - from unit[3] (current, decreases)
+;   B = unit[3], movement in phase 0 and attacks remaining in phase 1
 ;   A = Angriff (Attack) - from $1047 table (constant)
 ;   V = Verteidigung (Defense) - from unit[2] (can change in combat)
 ; All values are BCD encoded.
@@ -282,9 +282,9 @@ sub_1FAB:
         SBC #$0B                ; Convert to unit type (0-15)
         STA $0346               ; Store unit type index
         LDX #$18
-        JSR $E9FF               ; Position cursor
+        JSR KERNAL_CLEAR_ROW    ; $E9FF
         LDY #$0A
-        JSR $E50C
+        JSR KERNAL_SET_CURSOR
         LDA #$52                ; 'R'
         JSR sub_1F88            ; Print "R="
         LDX $0346               ; Get unit type
@@ -297,7 +297,7 @@ sub_1FAB:
         LDA ($F9),Y             ; Load unit[2] = V (save for later)
         PHA
         INY
-        LDA ($F9),Y             ; Load unit[3] = B (current movement)
+        LDA ($F9),Y             ; Load unit[3] = B (movement or attacks left)
         JSR sub_1F90            ; Print BCD value
         LDA #$41                ; 'A'
         JSR sub_1F88            ; Print "A="
@@ -316,19 +316,19 @@ sub_1FAB:
 ; cursor position (CURSOR_MAP_X, CURSOR_MAP_Y).
 ;
 ; INPUT:
-;   $034B = CURSOR_MAP_X (target X coordinate)
-;   $034C = CURSOR_MAP_Y (target Y coordinate)
+;   $034B = CURSOR_MAP_X (one-based target X coordinate)
+;   $034C = CURSOR_MAP_Y (one-based target Y coordinate)
 ;
 ; OUTPUT:
 ;   $F9-$FA = Pointer to the 6-byte unit record matching cursor position
 ;
 ; Unit record structure at ($F9):
-;   [0] X coordinate    [3] B_current (movement points)
+;   [0] X coordinate    [3] B_current (movement or attacks left)
 ;   [1] Y coordinate    [4] B_max (movement reset value)
-;   [2] V (defense)     [5] Original terrain under unit
+;   [2] V (defense)     [5] Current terrain under unit
 ;
-; Note: Unit coordinates are stored as (value - 1), so we INX after loading
-;       to convert to map coordinates for comparison.
+; Unit coordinates are zero-based. INX converts each one to a one-based
+; cursor coordinate. A dead unit's Y ($FF) becomes 0 and cannot match.
 ;
 ; CALLED FROM: L0B01 (movement cost), sub_1FAB (display unit stats)
 ; -----------------------------------------------------------------------------

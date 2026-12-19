@@ -66,29 +66,6 @@ export function isInTerritory(x: number, player: Player): boolean {
 }
 
 /**
- * Check if a player can perform torphase at given coordinates.
- * Requirements:
- * 1. Position must be one of the 13 gate positions
- * 2. Position must be in the player's territory
- */
-export function canPerformTorphase(
-  pos: Coord,
-  player: Player,
-  gateFlags: boolean[]
-): boolean {
-  const gate = findGateAt(pos);
-  if (!gate) return false;
-
-  // Check territory
-  if (!isInTerritory(pos.x, player)) return false;
-
-  // Check if gate was destroyed (permanently disabled)
-  if (gateFlags[gate.index]) return false;
-
-  return true;
-}
-
-/**
  * Get all gate positions in a player's territory.
  */
 export function getGatesInTerritory(player: Player): GatePosition[] {

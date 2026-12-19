@@ -11,7 +11,7 @@ const TERRAIN_NAMES: Record<TerrainType, string> = {
   [TerrainType.Meadow]: 'Meadow',
   [TerrainType.River]: 'River',
   [TerrainType.Forest]: 'Forest',
-  [TerrainType.End]: 'End',
+  [TerrainType.End]: 'End phase',
   [TerrainType.Swamp]: 'Swamp',
   [TerrainType.Gate]: 'Gate',
   [TerrainType.Mountains]: 'Mountains',
@@ -126,14 +126,7 @@ export class UIRenderer {
     const unit = state.getUnitAt(cursorPos);
 
     if (unit) {
-      const stats = UNIT_STATS[unit.type]!;
-      // Using 2-digit padding for stats
-      const rng = stats.range.toString().padStart(2, ' ');
-      const mov = unit.movement.toString().padStart(2, ' ');
-      const atk = stats.attack.toString().padStart(2, ' ');
-      const def = unit.defense.toString().padStart(2, ' ');
-
-      this.unitStats.textContent = `${stats.name} - Rng=${rng} Mov=${mov} Atk=${atk} Def=${def}`;
+      this.unitStats.textContent = this.formatUnitStats(unit, state.phase);
     } else {
       // Use non-breaking space to preserve height when empty
       this.unitStats.innerHTML = '&nbsp;';
@@ -146,7 +139,7 @@ export class UIRenderer {
   private updateTurnInfo(state: GameState): void {
     if (!this.turnInfo) return;
 
-    this.turnInfo.textContent = `Turn ${state.turnCounter}/15`;
+    this.turnInfo.textContent = `Turn ${state.currentRound}/15`;
   }
 
   /**
@@ -166,12 +159,12 @@ export class UIRenderer {
   /**
    * Format unit stats string.
    */
-  formatUnitStats(unit: Unit): string {
+  formatUnitStats(unit: Unit, phase = Phase.Movement): string {
     const stats = UNIT_STATS[unit.type]!;
     const rng = stats.range.toString().padStart(2, ' ');
-    const mov = unit.movement.toString().padStart(2, ' ');
+    const allowance = phase === Phase.Attack ? `Act=${unit.hasAttacked ? 0 : 1}/1` : `Mov=${unit.movement}`;
     const atk = stats.attack.toString().padStart(2, ' ');
     const def = unit.defense.toString().padStart(2, ' ');
-    return `${stats.name} - Rng=${rng} Mov=${mov} Atk=${atk} Def=${def}`;
+    return `${stats.name} - Rng=${rng} ${allowance} Atk=${atk} Def=${def}`;
   }
 }

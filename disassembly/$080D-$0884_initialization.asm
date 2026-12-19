@@ -18,22 +18,10 @@
 ; -----------------------------------------------------------------------------
 ; loc_080D - Main Entry Point (called via SYS 2061 from BASIC header)
 ; -----------------------------------------------------------------------------
-; ASYMMETRIC UNIT TRACKING:
-; The game only tracks Dailor's unit count ($4FF0), NOT Eldoin's.
-; Victory conditions:
-;   - Eldoin wins by reducing $4FF0 to zero (all Dailor units destroyed)
-;   - Dailor wins by killing Eldoin's Feldherr (commander unit $11)
-; This is an intentional asymmetry - Dailor has numerical advantage (164 units)
-; but Eldoin's Feldherr is a high-value target.
-;
-; UNIT COUNT VALUE:
-; Initialized to $9F (159 decimal), NOT $A4 (164).
-; The docs state Dailor has 164 units, but counter starts at 159.
-; Possible explanations:
-;   1. Some units are not counted (structures, special units)
-;   2. Counter was manually tuned for game balance
-;   3. Documentation error (actual unit count may be 159)
-; The exact reason is unclear from the code alone.
+; $12D4 assigns ownership by type. The placement data has 133 Eldoin and
+; 159 Dailor units. Only the Dailor count is tracked, in ordinary binary.
+; Eldoin wins when that count reaches zero or after 15 complete rounds.
+; Dailor wins by killing the Eldoin commander or reaching the western edge.
 ; -----------------------------------------------------------------------------
 loc_080D:
         LDA #$9F                ; Initialize Dailor unit counter (159 units)
@@ -47,8 +35,8 @@ loc_080D:
 ; Zeros out:
 ;   - SID registers ($D400-$D418) - silence audio
 ;   - Game variables ($0340-$0358) - scroll position, temp storage
-;   - Attack state ($0359-$0371) - attacker pointers
-;   - Gate flags ($4FF2-$500A) - fortification state
+;   - Remaining workspace ($0359-$0371), including pointer high byte
+;   - Gate flags ($4FF2-$4FFE), round counter ($4FFF), first 11 map bytes
 ; -----------------------------------------------------------------------------
 L0816:
         STA SID_V1FREQL,X
@@ -61,11 +49,10 @@ L0816:
 ; -----------------------------------------------------------------------------
 ; Copy Character ROM to RAM ($D000 -> $E000)
 ; -----------------------------------------------------------------------------
-; The C64 character ROM at $D000 is normally hidden behind I/O registers.
-; sub_1B22 banks out ROMs to access it, then we copy 4KB to $E000 in RAM.
-; This allows custom characters to be added at $E2F0 (tiles $5E-$83).
-; -----------------------------------------------------------------------------
-        JSR sub_1B22            ; Bank out ROMs (see RAM at $D000)
+; $01 = $31 exposes character ROM at $D000 and RAM under the KERNAL.
+; The destination high byte runs from $E0 through $FF. The first 4 KiB
+; come from character ROM. The next 4 KiB copy that RAM image into $F000.
+        JSR sub_1B22            ; Expose character ROM at $D000
         LDA #$00
         STA $F7                 ; TEMP_PTR1 (general ptr lo)
         STA $F9                 ; TEMP_PTR2 (general ptr lo)
@@ -82,8 +69,8 @@ L0837:
         BNE L0837
         INC $F8                 ; Next source page
         INC $FA                 ; Next dest page
-        LDA $FA
-        BNE L0837               ; Loop until $FA wraps ($E000+$1000=$F000, but stops at $0000)
+        LDA $FA                 ; TEMP_PTR2 (general ptr hi)
+        BNE L0837               ; Stop when the destination page wraps to zero
         JSR sub_1B28            ; Bank ROMs back in
 
 ; -----------------------------------------------------------------------------
@@ -92,16 +79,14 @@ L0837:
 ; Screen memory: $C000-$C3FF (set via HIBASE $0288 = $C0)
 ; Character set: $E000-$EFFF (set via CIA2_PRA and VIC_VMCSB)
 ;
-; CIA2_PRA = $94: VIC bank 1 ($4000-$7FFF)... wait, that's not right.
-; Actually: CIA2 bits 0-1 select VIC bank (inverted):
-;   $94 = %10010100 -> bits 0-1 = %00 -> bank 3 ($C000-$FFFF)
+; CIA2_PRA = $94, inverted low bits %00 select VIC bank $C000-$FFFF.
 ;
 ; VIC_VMCSB = $08:
 ;   bits 4-7 = screen offset (0 = $C000)
 ;   bits 1-3 = char set offset (4 = +$2000 = $E000 in VIC bank)
 ; -----------------------------------------------------------------------------
         LDA #$ED
-        STA $0341               ; SCROLL_Y - initial map scroll position
+        STA $0341               ; SCROLL_Y = -19 before the map reveal
         LDA #$C0
         STA $0288               ; HIBASE - screen at $C000
         LDA #$94
@@ -114,15 +99,14 @@ L0837:
 ; -----------------------------------------------------------------------------
         JSR sub_15CD            ; Load custom character patterns to $E2F0
         JSR sub_0BF3            ; Display title screen and menu, wait for input
-        JSR sub_0E56            ; Set up raster IRQ handler
+        JSR sub_0E56            ; Install game IRQ for background and river
 
 ; -----------------------------------------------------------------------------
 ; Handle Menu Selection
 ; -----------------------------------------------------------------------------
 ; MENU_SELECT ($035D) contains:
-;   $85 = F1 pressed (load saved game) - sub_2364 already called in sub_0BF3
 ;   $86 = F3 pressed (new game) - need to decompress map and init game
-;   $C4 = Special value indicating saved game was loaded
+;   $C4 = value returned after successful F1 load in sub_2364
 ; -----------------------------------------------------------------------------
         LDA $035D               ; MENU_SELECT (menu selection)
         CMP #$C4                ; Was saved game loaded?
@@ -134,17 +118,17 @@ L0837:
 ; L0873 - Title Screen Animation Sequence
 ; -----------------------------------------------------------------------------
 ; Plays dramatic intro animation before entering gameplay:
-;   1. Scroll screen up with ascending "victory" music
+;   1. Shift the title down with a descending SID sweep
 ;   2. Reload character patterns (may have been modified)
-;   3. Scroll screen down with descending "defeat" music
-;   4. Initialize cursor sprite at center of map
+;   3. Scroll the playfield into view with a rising SID sweep
+;   4. Initialize cursor sprite
 ;   5. Set SID to noise waveform for ambient sound
 ;   6. Final initialization before main loop
 ; -----------------------------------------------------------------------------
 L0873:
-        JSR sub_1C88            ; Victory music + scroll up (19 rows)
+        JSR sub_1C88            ; Scroll title away (19 iterations)
         JSR sub_15CD            ; Reload custom characters
-        JSR sub_1CBC            ; Defeat music + scroll down (19 rows)
-        JSR sub_1C35            ; Initialize cursor sprite at map center
+        JSR sub_1CBC            ; Reveal the map (19 iterations)
+        JSR sub_1C35            ; Position cursor at screen cell (20,13)
         JSR sub_1CE2            ; Set SID voices to noise waveform
-        JSR sub_1D0E            ; Final init (continues to main loop)
+        JSR sub_1D0E            ; Display player, phase and cursor information

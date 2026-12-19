@@ -2,7 +2,7 @@
 
 **Reverse Engineering a German 1980s C64 Strategy Game with AI**
 
-What happens when you combine a 40-year-old Commodore 64 game and modern AI tools? This project documents the reverse engineering and web port of "Weltendämmerung" (Twilight of the Worlds), a fantasy strategy game by Dirk Maier.
+What happens when you combine a 40-year-old Commodore 64 game and modern AI tools? This project documents the reverse engineering and web port of "Weltendämmerung" (Twilight of the Worlds), a fantasy strategy game by Dirk Meier.
 
 ![Gameplay](images/weltendaemmerung.gif)
 
@@ -13,14 +13,20 @@ What happens when you combine a 40-year-old Commodore 64 game and modern AI tool
 
 ## About the Game
 
-Weltendämmerung is a turn-based fantasy strategy game for two players (Commanders). Players command asymmetric armies across an 80x40 tile map, taking turns through movement, attack, and fortification phases.
+Weltendämmerung is a turn-based fantasy strategy game for two players (Commanders). Eldoin commands 133 defenders and Dailor commands 159 invaders on an 80 × 40 map. Eldoin acts first in each of the three phases of a round, followed by Dailor.
+
+Dailor wins by moving **any unit to the western edge** or killing Eldoin's Commander. Eldoin wins by eliminating Dailor's army or surviving **15 complete rounds**. The [four victory conditions](docs/victory_conditions.md) agree with the [April 1987 instructions](https://stcarchiv.de/happy-computer/1987/04/weltendaemmerung).
+
+## Checking the reverse engineering
+
+The archived [PRG](disassembly/archive/weltendaemmerung.bin) contains a two-byte load address and 7,127 program and data bytes. The [generated listing](disassembly/archive/weltendaemmerung.asm) and the [17 annotated modules](disassembly/archive/CLAUDE.md#module-index) both reproduce those bytes. The [verification guide](docs/verification.md) covers reassembly, extraction, ROM checks, VICE scenarios and browser tests. See [PORTING.md](PORTING.md) for running the web version locally and the deliberate differences from the C64.
 
 ## How This Project Was Built
 
 Twenty-five years ago, I started a similar reverse engineering project: [SAM](https://github.com/s-macke/SAM). Spread over half a year, it took several weeks just to understand the code and write a C port. 
 This project? Three days. The difference was Claude Code and the remarkably capable Opus 4.5 model. Except for this README, everything else was written by AI.
 
-Why this game? Weltendämmerung is pretty unknown for the AI, has a decent size, but significant complexity. According to the author Dirk Maier, it took [two months to develop](https://www.stcarchiv.de/happy-computer/1987/04/weltendaemmerung-auf).
+Why this game? Weltendämmerung is pretty unknown for the AI, has a decent size, but significant complexity. According to the author Dirk Meier, it took [two months to develop](https://stcarchiv.de/happy-computer/1987/04/weltendaemmerung-auf).
 
 The key to making this work was being spec-driven rather than just prompting. I kept all files small and removed unnecessary noise from time to time. CLAUDE.md stayed minimal but referenced all documentation. Instead of relying on chat history, I had the agent document everything in markdown files with clear separation of concerns. I kept sessions short enough to avoid context compaction. For complex tasks with high error potential, I performed explicit "check your assignment" verification. The chatbot can be sloppy, so catching issues early matters.
 
@@ -81,7 +87,7 @@ At 2700 lines, the disassembly was too large for the chatbot's context window. I
 
 > `Split the weltendaemmerung.asm file into multiple smaller files, which are then referenced inside Claude.md. All file names should start with the start and end address and a short description and put in the directory disassembly. Figure out the technical as well as functional parts of the asm file first.`
 
-This produced a dozen .asm files. Some descriptions were wrong, but that was not the main goal.
+This produced the smaller assembly files in [disassembly/](disassembly/). Some of their initial descriptions were wrong.
 
 ### Reverse Engineering
 
@@ -125,20 +131,15 @@ Each game phase required dedicated analysis sessions:
 
 #### C64-Specific Techniques
 
-The reverse engineering also uncovered classic 6502 optimization techniques:
+The original uses packed BCD for unit statistics and the **completed-round counter**. For distance comparisons the Catapult's range `$12` becomes binary `$0C`. The number of surviving Dailor units is ordinary binary, initially `$9F` (159).
 
-**BCD Arithmetic**: All unit statistics (defense, movement points, attack values) and the turn counter use Binary Coded Decimal format. The 6502's decimal mode (`SED`/`CLD`) makes BCD arithmetic automatic. The Catapult's range of 12 required special handling - BCD `$12` needed conversion to binary `$0C` for Euclidean distance comparison.
+The game modifies its own instructions at runtime. The [map decoder](docs/map.md#meadow-variation) advances an address in page `$08` to choose between two meadow appearances. The [unit sound dispatcher](docs/attack.md#unit-destruction-and-sound) patches a `JSR` from a 16-entry table. The [damage routine](docs/attack.md#bonus-sequence) cycles through `$E000–$E0FF` in KERNAL ROM, using the low three bits of each byte to select a bonus.
 
-**Self-Modifying Code**: The game modifies its own instructions at runtime:
-- Screen fill routines increment address bytes directly in the code
-- Sound effects cycle through ROM addresses by modifying the `LDA` operand
-- Attack modifier uses KERNAL ROM bytes as pseudo-random source, incrementing the address after each read
-
-These techniques don't translate to JavaScript - the port uses regular arithmetic and standard random functions.
+The web port uses regular integer arithmetic and the 256 derived bonuses for KERNAL 901227-03. Both players share the sequence. A valid hit on a unit advances it by one.
 
 #### Additional Systems
 
-- [docs/save_format.md](docs/save_format.md) - Save game file format
+- [docs/save_format.md](docs/save_format.md) covers the 5,771-byte disk file and the original unit-list overrun.
 - [docs/program_flow.md](docs/program_flow.md) - Turn structure, state machine, cursor handling
 - [docs/title_screen.md](docs/title_screen.md) - Startup sequence, menu system
 - [docs/screen_display.md](docs/screen_display.md) - Screen layout, phase-specific display
@@ -165,7 +166,7 @@ With documentation complete, the web port followed the same spec-driven approach
 > * `Write a porting markdown file, with a design and an implementation plan.`
 > * `Reference the documentation files in the markdown file when necessary.`
 
-The agent read all documentation files before generating [PORTING.md](PORTING.md) with a comprehensive design document.
+The agent read all documentation files before generating [PORTING.md](PORTING.md). The guide now records the implemented rules and how to verify them.
 
 From here, things got messier. I had the model implement each step from the porting guide across several parallel sessions. Documentation bugs surfaced along the way, which the chatbot fixed once I pointed them out. 
 The web port code is not pretty. But it works, and it's a good candidate for refactoring experiments with future models.

@@ -6,12 +6,12 @@ Disassembles C64 .prg files using flow analysis to distinguish code from data.
 """
 
 import argparse
+import hashlib
 from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
-
+from typing import Dict, List, Optional, Set
 
 # =============================================================================
 # Byte Classification
@@ -263,17 +263,35 @@ C64_SYMBOLS: Dict[int, str] = {
     0xFF90: "SETMSG",
     0xFF93: "SECOND",
     0xFF96: "TKSA",
-    0xFFB1: "READST",
-    0xFFB4: "SETLFS2",
-    0xFFB7: "READST2",
+    0xFFB1: "LISTEN",
+    0xFFB4: "TALK",
+    0xFFB7: "READST",
 
-    # BASIC ROM
-    0xA474: "BASIC_CHRGET",
-    0xA57C: "BASIC_FRMNUM",
-    0xA9E7: "BASIC_PRTSTR",
+    # BASIC V2 ROM (FAC is the primary accumulator, ARG the secondary).
+    0xA474: "BASIC_WARM_START",
+    0xA57C: "BASIC_TOKENIZE",
     0xAB1E: "BASIC_STROUT",
-    0xBDCD: "BASIC_FOUT",
-    0xE544: "BASIC_CLRSCR",
+    0xB86A: "BASIC_ADD_ARG",
+    0xBA2B: "BASIC_MUL_ARG",
+    0xBA8C: "BASIC_LOAD_ARG",
+    0xBBCA: "BASIC_STORE_FAC_57",
+    0xBC0C: "BASIC_FAC_TO_ARG",
+    0xBC3C: "BASIC_SIGNED_BYTE_TO_FAC",
+    0xBC9B: "BASIC_FAC_TO_FIXED",
+    0xBDCD: "BASIC_PRINT_UINT",
+    0xBF71: "BASIC_SQRT",
+
+    # Internal KERNAL routines (901227-03)
+    0xE50C: "KERNAL_SET_CURSOR",
+    0xE544: "KERNAL_CLEAR_SCREEN",
+    0xE56C: "KERNAL_SYNC_CURSOR",
+    0xE9F0: "KERNAL_SCREEN_ROW",
+    0xE9FF: "KERNAL_CLEAR_ROW",
+    0xEA24: "KERNAL_COLOR_ROW",
+    0xEA31: "KERNAL_IRQ",
+    0xEA7E: "KERNAL_IRQ_EXIT",
+    0xEEB3: "KERNAL_DELAY_1MS",
+    0xFEBC: "KERNAL_RESTORE_RTI",
 
     # VIC-II registers
     0xD000: "VIC_SP0X",
@@ -394,12 +412,37 @@ C64_SYMBOLS: Dict[int, str] = {
 }
 
 
+# Address-specific facts for the archived payload only. Keep the general
+# disassembler usable with unrelated PRGs, even those with the same SYS stub.
+WELT_PAYLOAD_SHA256 = "de001d356d39e6dee9482b8aa68637ec655afe179a6f472f7a2f27528faa4f07"
+WELT_LABELS = {
+    0x0DC2: "title_irq_0DC2",
+    0x0E7A: "game_irq_0E7A",
+    0x13AE: "check_attack_range_13AE",
+    0x1445: "spend_attack_1445",
+    0x1456: "show_victory_1456",
+    0x1567: "add_damage_bonus_1567",
+    0x158A: "unit_sounds_158A",
+    0x15AC: "play_unit_sound_15AC",
+    0x1EA8: "end_phase_1EA8",
+    0x20C0: "restore_movement_20C0",
+    0x20D3: "reset_attacks_20D3",
+    0x2197: "death_sound_2197",
+    0x227E: "complete_round_227E",
+    0x23B9: "enable_keyboard_irq_23B9",
+    0x23BD: "skip_keyboard_irq_23BD",
+    0x23C3: "check_west_edge_23C3",
+}
+
+
 # =============================================================================
 # Memory Model
 # =============================================================================
 
 class Memory:
     def __init__(self, data: bytes, load_address: int):
+        self.is_welt = (load_address == 0x0801 and
+                        hashlib.sha256(data).hexdigest() == WELT_PAYLOAD_SHA256)
         self.load_address = load_address
         self.end_address = load_address + len(data) - 1
         self.bytes: Dict[int, MemoryByte] = {}
@@ -487,6 +530,25 @@ class FlowAnalyzer:
             # Get operand bytes
             operand = self._get_operand(pc, info.size)
 
+            if self.memory.is_welt:
+                # The two STA $0315 sites finish installing vectors at
+                # $0314/5. Each setup loads the low and high bytes via LDA #.
+                if pc in (0x0DB3, 0x0E5E):
+                    handler = self.memory.get_byte(pc - 6) | (self.memory.get_byte(pc - 1) << 8)
+                    self.memory.add_reference(pc, handler)
+                    self._add_work(handler)
+
+                # $15AC patches the JSR operand before every call. The on-disk
+                # placeholder $0457 is never the target. Trace all 16 words.
+                if pc == 0x15BA:
+                    for entry in range(0x158A, 0x15AA, 2):
+                        target = self.memory.get_byte(entry) | (self.memory.get_byte(entry + 1) << 8)
+                        self.subroutines.add(target)
+                        self.memory.add_reference(pc, target)
+                        self._add_work(target)
+                    pc += info.size
+                    continue
+
             # Handle instruction based on type
             if info.instruction_type == "normal":
                 pc += info.size
@@ -560,8 +622,6 @@ class OutputFormatter:
         self._generate_labels()
 
     def _generate_labels(self):
-        label_num = 0
-
         # Label subroutines
         for addr in sorted(self.analyzer.subroutines):
             if self.memory.is_in_range(addr):
@@ -576,6 +636,11 @@ class OutputFormatter:
         for addr in sorted(self.analyzer.branch_targets):
             if addr not in self.labels and self.memory.is_in_range(addr):
                 self.labels[addr] = f"L{addr:04X}"
+
+        if self.memory.is_welt and self.use_symbols:
+            for addr, name in WELT_LABELS.items():
+                if addr in self.analyzer.visited or addr == 0x158A:
+                    self.labels[addr] = name
 
     def _get_symbol(self, addr: int) -> Optional[str]:
         if addr in self.labels:
@@ -683,7 +748,7 @@ class OutputFormatter:
     def generate_output(self) -> str:
         lines = []
         lines.append("; =============================================================================")
-        lines.append(f"; Disassembly of C64 program")
+        lines.append("; Disassembly of C64 program")
         lines.append(f"; Load address: ${self.memory.load_address:04X}")
         lines.append(f"; End address:  ${self.memory.end_address:04X}")
         lines.append("; =============================================================================")
@@ -865,6 +930,9 @@ Examples:
     # Initialize memory model
     memory = Memory(program_data, load_addr)
 
+    if memory.is_welt:
+        print("Recognized Weltendaemmerung. Following IRQ vectors and the unit sound table.")
+
     # Determine entry points
     entry_points = []
 
@@ -895,7 +963,7 @@ Examples:
                      if b.byte_type in (ByteType.CODE, ByteType.CODE_OPERAND))
     data_bytes = len(memory.bytes) - code_bytes
 
-    print(f"\nAnalysis complete:")
+    print("\nAnalysis complete:")
     print(f"  Code bytes: {code_bytes} ({100*code_bytes/len(memory.bytes):.1f}%)")
     print(f"  Data bytes: {data_bytes} ({100*data_bytes/len(memory.bytes):.1f}%)")
     print(f"  Subroutines found: {len(analyzer.subroutines)}")
@@ -903,7 +971,7 @@ Examples:
     print(f"  Branch targets: {len(analyzer.branch_targets)}")
 
     if analyzer.indirect_jumps:
-        print(f"\nIndirect jumps (may need manual analysis):")
+        print("\nIndirect jumps (may need manual analysis):")
         for addr in analyzer.indirect_jumps:
             print(f"  ${addr:04X}")
 

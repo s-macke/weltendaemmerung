@@ -1,48 +1,24 @@
 ; =============================================================================
-; File I/O - Save/Load Game
-; Address range: $2307 - $23D7
+; Disk I/O $2307-$23C2 and western-edge victory $23C3-$23D7
 ; =============================================================================
+; SAVE creates a PRG named by one letter A-Z on drive 8. Its first two
+; bytes are $F0 $4F, followed by 5,769 bytes ($4FF0 through $6678).
+;   $4FF0-$4FFF     16   Count, unused byte, 13 gate flags, rounds (BCD)
+;   $5000-$5C7F  3,200   80 x 40 terrain or occupant glyphs
+;   $5C80-$5F9F    800   Saved gap, contents may vary
+;   $5FA0-$6677  1,752   292 six-byte records
+;   $6678            1   Extra byte. No record terminator is guaranteed.
+; Full PRG length is 5,771 bytes. See docs/save_format.md.
 ;
-; SAVE FILE FORMAT
-; ----------------
-; The game saves a contiguous memory block from $4FF0 to $6678 (5,769 bytes):
-;
-; | Address Range | Size    | Contents                              |
-; |---------------|---------|---------------------------------------|
-; | $4FF0-$4FFF   | 16 B    | Game state (unit count, gates, turn#) |
-; | $5000-$5F9F   | 3,200 B | Map data (80x40 tiles)                |
-; | $5FA0-$6678   | 1,753 B | Unit records (~292 units, 6 bytes ea) |
-;
-; Game State Variables ($4FF0-$4FFF):
-;   $4FF0 - STATE_DAILOR_UNITS: Dailor unit counter (decremented on kill)
-;   $4FF2-$4FFE - STATE_GATE_FLAGS: Fortification flags (13 locations)
-;   $4FFF - STATE_TURN_COUNTER: Current turn (BCD, max $15)
-;
-; Unit Record Structure (6 bytes each at $5FA0+):
-;   Offset 0: X coordinate (0-79)
-;   Offset 1: Y coordinate (0-39, $FF=destroyed)
-;   Offset 2: V - Current defense (BCD)
-;   Offset 3: B_current - Current movement points (BCD)
-;   Offset 4: B_max - Maximum movement points (BCD, 0=end marker)
-;   Offset 5: Original terrain tile under unit
-;
-; Filename: Single letter A-Z, stored at $035C
-; =============================================================================
-
-; -----------------------------------------------------------------------------
-; loc_2307 - Save Game to Disk
-; -----------------------------------------------------------------------------
-; Saves memory range $4FF0-$6678 to disk using KERNAL SAVE routine.
-; On error, displays message and retries.
-; -----------------------------------------------------------------------------
+; Save at a round boundary. On error, display the message and retry.
 loc_2307:
         LDX #$16
-        JSR $E9FF               ; KERNAL: Close logical file 22
+        JSR KERNAL_CLEAR_ROW    ; $E9FF
         INX
-        JSR $E9FF               ; KERNAL: Close logical file 23
+        JSR KERNAL_CLEAR_ROW    ; $E9FF
         LDX #$16
         LDY #$0E
-        JSR $E50C               ; KERNAL: Set cursor position
+        JSR KERNAL_SET_CURSOR   ; $E50C
         JSR sub_2347            ; Get filename letter from user (A-Z)
         LDX #$08                ; Device 8 (disk drive)
         JSR SETLFS              ; Set logical file parameters
@@ -60,7 +36,7 @@ loc_2307:
         JSR SAVE                ; KERNAL: Save $4FF0-$6678 to disk
         BCC L2346               ; Success? Return
         LDX #$16
-        JSR $E9FF               ; Close file on error
+        JSR KERNAL_CLEAR_ROW    ; $E9FF
         JSR sub_2391            ; Display error message
         JMP loc_2307            ; Retry save
 
@@ -75,7 +51,7 @@ L2346:
 sub_2347:
         LDX #$47
         JSR sub_1E8B            ; Display prompt text
-        JSR sub_23B9            ; Show cursor
+        JSR enable_keyboard_irq_23B9 ; Allow KERNAL keyboard scanning
 
 L234F:
         JSR GETIN               ; KERNAL: Get character from keyboard
@@ -83,9 +59,9 @@ L234F:
         BCC L234F               ; Yes, wait for valid input
         CMP #$5B                ; > 'Z'?
         BCS L234F               ; Yes, wait for valid input
-        STA $035C               ; SAVE_LETTER - store letter A-Z as filename
+        STA $035C               ; TEMP_COMBAT (filename letter A-Z during disk I/O)
         JSR CHROUT              ; KERNAL: Echo character to screen
-        JSR sub_23BD            ; Hide cursor
+        JSR skip_keyboard_irq_23BD ; Skip keyboard scanning during play
 
 L2363:
         RTS
@@ -93,13 +69,13 @@ L2363:
 ; -----------------------------------------------------------------------------
 ; sub_2364 - Load Game from Disk
 ; -----------------------------------------------------------------------------
-; Loads save file into memory $4FF0-$6678, restoring complete game state.
+; Load the round data at the PRG address. The cursor and phase are not saved.
 ; On error, displays message and retries.
 ; -----------------------------------------------------------------------------
 sub_2364:
         LDX #$12
         LDY #$0E
-        JSR $E50C               ; KERNAL: Set cursor position
+        JSR KERNAL_SET_CURSOR   ; $E50C
         JSR sub_2347            ; Get filename letter from user (A-Z)
         LDX #$08                ; Device 8 (disk drive)
         LDY #$01                ; Secondary address
@@ -120,13 +96,13 @@ sub_2364:
 ; sub_2391 - Display Error Message and Wait for Key
 ; -----------------------------------------------------------------------------
 sub_2391:
-        JSR sub_23B9            ; Show cursor
+        JSR enable_keyboard_irq_23B9 ; Allow KERNAL keyboard scanning
         LDX $D6                 ; CURSOR_ROW - get current cursor row
         LDY #$0F
-        JSR $E50C               ; KERNAL: Set cursor position
+        JSR KERNAL_SET_CURSOR   ; $E50C
         LDX #$55
         JSR sub_1E8B            ; Display error message text
-        JSR sub_2129            ; Additional display setup
+        JSR sub_2129            ; Play the error sound
 
 L23A3:
         JSR GETIN               ; KERNAL: Get keyboard input
@@ -136,13 +112,13 @@ L23A3:
 ; -----------------------------------------------------------------------------
 ; sub_23A9 - Clear Error Message Area
 ; -----------------------------------------------------------------------------
-; Fills screen area with spaces to clear error messages
+; Restore the title background over the old error text
 ; -----------------------------------------------------------------------------
 sub_23A9:
         LDX #$14                ; 21 characters to clear
 
 L23AB:
-        LDA #$69                ; Space character
+        LDA #$69                ; Meadow glyph
         STA $C2DC,X             ; Write to screen RAM
         LDA #$0B                ; Dark gray color
         STA $DADC,X             ; Write to color RAM
@@ -151,36 +127,31 @@ L23AB:
         RTS
 
 ; -----------------------------------------------------------------------------
-; sub_23B9 - Show Input Cursor
-; -----------------------------------------------------------------------------
-sub_23B9:
-        LDA #$31                ; Cursor character (visible)
+; The game IRQ jumps through the absolute operand at $0EAC/AD.
+; $EA31 runs the KERNAL keyboard scan. $EA7E goes straight to IRQ exit.
+enable_keyboard_irq_23B9:
+        LDA #$31
         BNE L23BF
 
-; -----------------------------------------------------------------------------
-; sub_23BD - Hide Input Cursor
-; -----------------------------------------------------------------------------
-sub_23BD:
-        LDA #$7E                ; Blank character (hidden)
+skip_keyboard_irq_23BD:
+        LDA #$7E
 
 L23BF:
-        STA $0EAC               ; Update cursor display
+        STA $0EAC               ; Patch the low byte of JMP $EAxx
 
 L23C2:
         RTS
 
-; -----------------------------------------------------------------------------
-; sub_23C3 - Boundary Check for Unit Selection
-; -----------------------------------------------------------------------------
-; Validates cursor position and unit type for edge cases
-; -----------------------------------------------------------------------------
-sub_23C3:
-        LDX $034B               ; CURSOR_MAP_X - cursor X on map
+; $08D0 calls this after committing each step. Dailor wins immediately
+; when a unit reaches the westernmost map column, even with Eldoin's
+; commander alive. Reuse his action code as the Dailor victory flag.
+check_west_edge_23C3:
+        LDX $034B               ; CURSOR_MAP_X (one-based)
         DEX
-        BNE L23C2               ; If not at left edge, return
-        LDA $034F               ; ACTION_UNIT - unit in action
-        CMP #$12                ; Check boundary
-        BCC L23C2               ; If valid, return
-        LDA #$11                ; Clamp to valid range
-        STA $034F               ; ACTION_UNIT - store corrected value
-        JMP loc_1456            ; Jump to update handler
+        BNE L23C2               ; Map X must be zero
+        LDA $034F               ; ACTION_UNIT at destination
+        CMP #$12                ; Dailor units are $12-$1A
+        BCC L23C2
+        LDA #$11
+        STA $034F               ; Dailor wins
+        JMP show_victory_1456

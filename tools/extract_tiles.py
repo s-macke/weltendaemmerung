@@ -3,7 +3,7 @@
 Extract character tiles from Weltendaemmerung C64 binary.
 
 Extracts 8x8 pixel tiles from the custom character set and saves them as colored PNG files
-using the authentic C64 color palette and the game's color mapping logic.
+using the project palette and the original game’s color indices.
 """
 
 from pathlib import Path
@@ -29,7 +29,7 @@ TILE_WIDTH = 8
 TILE_HEIGHT = 8
 BYTES_PER_TILE = 8
 
-# C64 Color Palette (VICE default palette - RGB tuples)
+# C64 palette used for the map images and browser tiles (RGB tuples)
 C64_PALETTE = {
     0x00: (0x00, 0x00, 0x00),  # Black
     0x01: (0xFF, 0xFF, 0xFF),  # White
@@ -89,19 +89,33 @@ def get_tile_color(tile_index: int) -> int:
         return 0x00  # Black
 
 
+def tile_bytes(binary_data: bytes) -> list[bytes]:
+    """The copy at $15CD starts at $15F0 and stops at the first $AB."""
+    end = binary_data.index(b"\xab", TILE_DATA_START)
+    if end != TILE_DATA_END:
+        raise ValueError(f"Unexpected glyph terminator at PRG offset ${end:04X}")
+    return [
+        binary_data[i : i + BYTES_PER_TILE]
+        for i in range(TILE_DATA_START, end, BYTES_PER_TILE)
+    ]
+
+
 def extract_tiles(binary_path: Path) -> list[bytes]:
     """Extract tile data from the C64 binary file."""
-    with open(binary_path, "rb") as f:
-        f.seek(TILE_DATA_START)
-        data = f.read(TILE_DATA_END - TILE_DATA_START)
+    return tile_bytes(binary_path.read_bytes())
 
-    tiles = []
-    for i in range(0, len(data), BYTES_PER_TILE):
-        tile_data = data[i:i + BYTES_PER_TILE]
-        if len(tile_data) == BYTES_PER_TILE:
-            tiles.append(tile_data)
 
-    return tiles
+def save_png(image: Image.Image, path: Path) -> None:
+    """Avoid rewriting identical RGB pixels when PNG encoders differ."""
+    if path.exists():
+        try:
+            with Image.open(path) as old:
+                if (old.format == "PNG" and old.mode == image.mode
+                        and old.size == image.size and old.tobytes() == image.tobytes()):
+                    return
+        except OSError:
+            pass  # Replace a damaged output file.
+    image.save(path)
 
 
 def tile_to_image(tile_data: bytes, fg_color: tuple, bg_color: tuple) -> Image.Image:
@@ -143,7 +157,7 @@ def save_tiles(tiles: list[bytes], output_dir: Path, use_game_colors: bool = Tru
         img = tile_to_image(tile_data, fg_rgb, bg_rgb)
 
         filename = output_dir / f"tile_{i:02d}.png"
-        img.save(filename)
+        save_png(img, filename)
 
         color_name = get_color_name(fg_code)
         print(f"Saved: {filename.name} (color: {color_name})")
@@ -162,7 +176,7 @@ def get_color_name(color_code: int) -> str:
 
 def main():
     print(f"Extracting tiles from: {BINARY_PATH}")
-    print(f"Using C64 color palette with game's color mapping\n")
+    print("Using C64 color palette with game's color mapping\n")
 
     if not BINARY_PATH.exists():
         print(f"Error: Binary file not found at {BINARY_PATH}")

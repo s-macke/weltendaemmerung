@@ -17,7 +17,7 @@
 ;                  11=Feldherr, 12=Lindwurm, 13=Rammbock, 14=Wagenfahrer, 15=Wolfsreiter
 ;   * Destroying Eldoin's Feldherr (type 6) wins the game for Dailor
 ;
-; UNIT PLACEMENT DATA ($1057-$11A6):
+; UNIT PLACEMENT DATA ($1057-$12B0):
 ; ----------------------------------
 ; Initial unit positions for both players (Eldoin and Dailor).
 ; Format:
@@ -28,10 +28,7 @@
 ;   ...
 ;   $FF       - End of data
 ;
-; Units with X < 40 belong to Eldoin (Player 1, left side)
-; Units with X >= 40 belong to Dailor (Player 2, right side)
-;
-; Total: 292 units (Eldoin: 128, Dailor: 164)
+; Ownership is by type, not position. 133 Eldoin + 159 Dailor = 292 units.
 ; =============================================================================
 
 ; -----------------------------------------------------------------------------
@@ -41,7 +38,7 @@
 ; Unit record structure (6 bytes):
 ;   [0] X coordinate    [1] Y coordinate
 ;   [2] V (defense)     [3] B current (movement)
-;   [4] B max           [5] Original terrain
+;   [4] B max           [5] Terrain under unit
 ; -----------------------------------------------------------------------------
 sub_0FAC:
         LDA #$57
@@ -95,9 +92,12 @@ L1003:                          ; Handle unit type marker ($8X)
         JSR sub_1781            ; Advance placement pointer
         JMP loc_0FB7
 
-L1012:                          ; End of placement data
+; The placement stream terminator is $FF. The record walkers test for
+; zero at offset 4, so this write leaves a nonzero pseudo-record after
+; the 292 real records and does not reliably terminate those walks.
+L1012:
         LDY #$04
-        STA ($F9),Y             ; Mark end of unit list (0 in unit[4])
+        STA ($F9),Y             ; A is still $FF. Write $FF to $667C, outside the save.
         RTS
 
 ; -----------------------------------------------------------------------------

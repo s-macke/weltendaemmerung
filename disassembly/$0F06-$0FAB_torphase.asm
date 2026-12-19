@@ -4,24 +4,24 @@
 ; =============================================================================
 ; Phase 2 allows players to modify terrain at 13 fixed positions on the map.
 ; Territory boundary: X = $3C (60)
-;   - Eldoin (Player 0): Converts Gate → Wall ($71) in X < 60 (western half)
-;   - Dailor (Player 1): Converts Gate → Meadow ($69) in X >= 60 (eastern half)
+;   - Eldoin (Player 0): Converts Gate → Pavement ($71) for cursor X < 60
+;   - Dailor (Player 1): Converts Gate → Meadow ($69) for cursor X >= 60
 ; Both players place Gate ($6F) on non-gate terrain (overwrites existing).
-; Gate positions are predefined at $0F5D (X) and $0F6A (Y).
+; The two tables at $0F5D (X) and $0F6A (Y) use one-based cursor coordinates.
 ; =============================================================================
 
 ; -----------------------------------------------------------------------------
 ; L0F06 - Torphase Action Handler
 ; -----------------------------------------------------------------------------
 ; Modifies terrain at fixed positions during Torphase:
-;   - On Gate ($6F): Eldoin → Wall ($71), Dailor → Meadow ($69)
+;   - On Gate ($6F): Eldoin → Pavement ($71), Dailor → Meadow ($69)
 ;   - On other terrain: Places Gate ($6F), overwriting existing terrain
 ;   - If unit on tile: Updates terrain stored in unit[5]
 ; Only works at 13 predefined gate positions (checked by sub_0F8C).
 ; -----------------------------------------------------------------------------
 L0F06:
         LDA #$00
-        STA $034E               ; UNIT_TYPE_IDX (clear unit type)
+        STA $034E               ; UNIT_TYPE_IDX (clear gate occupant marker)
         JSR sub_0F8C            ; Check if cursor is on valid gate position
         JSR sub_1F1C            ; Get terrain/unit at cursor
 
@@ -66,7 +66,7 @@ loc_0F2D:
 ; L0F4E - Handle Gate Conversion
 ; -----------------------------------------------------------------------------
 ; When acting on a Gate (Tor), each player replaces it with different terrain:
-;   - Eldoin (Player 0): Gate → Wall ($71 / Mauer) - creates barrier
+;   - Eldoin (Player 0): Gate → Pavement ($71 / Pflaster)
 ;   - Dailor (Player 1): Gate → Meadow ($69 / Wiese) - creates open terrain
 ; -----------------------------------------------------------------------------
 L0F4E:
@@ -77,8 +77,8 @@ L0F4E:
         JMP loc_0F2D
 
 L0F58:
-        ; Eldoin: convert gate to wall (barrier)
-        LDA #$71                ; Wall (Mauer)
+        ; Eldoin: open gate onto pavement
+        LDA #$71                ; Pavement (Pflaster)
         JMP loc_0F2D
 
 ; -----------------------------------------------------------------------------
@@ -108,8 +108,8 @@ L0F58:
 ;
 ; GATE DESTRUCTION:
 ; When a gate is destroyed in combat (e.g., by Rammbock attack), the gate
-; counter at $4FF2,X is decremented. When it goes from $00 to $FF, bit 7
-; becomes set. The BMI at L0FA5 then blocks all torphase actions at that
+; flag at $4FF2,X is decremented. When it goes from $00 to $FF, bit 7
+; becomes set. The BMI at $0FA6 then blocks all torphase actions at that
 ; position permanently - the gate cannot be rebuilt.
 ; -----------------------------------------------------------------------------
         .byte $05, $11, $1D, $0E, $2A, $2F, $34, $19, $05, $0B, $46, $45, $4B, $06, $05, $0A
@@ -118,11 +118,9 @@ L0F58:
 ; -----------------------------------------------------------------------------
 ; L0F77 - Update terrain stored in unit record
 ; -----------------------------------------------------------------------------
-; BUG: Only updates unit[5], but movement code uses STORED_CHAR ($0352) to
-; restore terrain when unit moves away. STORED_CHAR is NOT updated here!
-; Result: Torphase changes on occupied gates are LOST when the unit moves.
-; The terrain reverts to the original gate instead of the new wall/meadow.
-; -----------------------------------------------------------------------------
+; The glyph on screen and in the map stays in place. $09C5 reads
+; the updated unit[5] when moving away, as does $13FD after a kill.
+; $0352 holds the moving unit glyph, not the underlying terrain.
 L0F77:
         JSR sub_1FF6
         LDY #$05
@@ -131,13 +129,13 @@ L0F77:
         JMP sub_1F82
 
 ; -----------------------------------------------------------------------------
-; sub_0F82 - Calculate map position from X coordinate
+; sub_0F82 - Convert a one-based row in X and CURSOR_MAP_X to ($B4),Y
 ; -----------------------------------------------------------------------------
 sub_0F82:
         DEX
         TXA
         JSR sub_1AD3
-        LDY $034B               ; CURSOR_MAP_X (cursor X on map)
+        LDY $034B               ; CURSOR_MAP_X (one-based map X)
         DEY
         RTS
 
@@ -147,17 +145,17 @@ sub_0F82:
 ; Checks cursor against 13 allowed gate positions.
 ; If NOT on a valid position, aborts by popping return address.
 ; Also checks $4FF2,X STATE_GATE_FLAGS - negative flag prevents action.
-; Gate flags start at $00; when destroyed in combat (DEC), they become $FF.
+; Gate flags start at $00. Destruction in combat (DEC) sets them to $FF.
 ; $FF has bit 7 set, so BMI blocks torphase at destroyed gate positions.
 ; -----------------------------------------------------------------------------
 sub_0F8C:
         LDX #$0C
 
 L0F8E:
-        LDA $034B               ; CURSOR_MAP_X (cursor X on map)
+        LDA $034B               ; CURSOR_MAP_X (one-based map X)
         CMP $0F5D,X
         BNE L0F9E
-        LDA $034C               ; CURSOR_MAP_Y (cursor Y on map)
+        LDA $034C               ; CURSOR_MAP_Y (one-based map Y)
         CMP $0F6A,X
         BEQ L0FA1
 

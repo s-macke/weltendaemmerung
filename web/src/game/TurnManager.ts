@@ -21,6 +21,8 @@ import { checkVictory } from './VictoryChecker';
  * | 6     | Torphase (2) | Dailor |
  */
 export function advanceTurn(state: GameState): void {
+  if (state.winner !== null) return;
+
   // Clear selection when turn ends
   state.selectedUnit = null;
 
@@ -46,7 +48,7 @@ export function advanceTurn(state: GameState): void {
     }
   }
 
-  // At start of attack phase, reset attack flags (each unit can attack once)
+  // $20D3 resets the allowance when leaving states 2 and 3.
   if (state.phase === Phase.Attack) {
     state.resetAllAttackFlags();
   }
@@ -80,5 +82,5 @@ export function getPlayerName(player: Player): string {
 export function getTurnStatus(state: GameState): string {
   const playerName = getPlayerName(state.currentPlayer);
   const phaseName = getPhaseName(state.phase);
-  return `Turn ${state.turnCounter} - ${playerName} ${phaseName}`;
+  return `Turn ${state.currentRound} - ${playerName} ${phaseName}`;
 }

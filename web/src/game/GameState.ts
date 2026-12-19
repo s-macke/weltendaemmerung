@@ -1,10 +1,10 @@
 // Core game state management for Weltendaemmerung
 
 import { Player, Phase, TerrainType, Unit, Coord } from '../types';
-import { getTerrainAt as getBaseTerrainAt, MAP_WIDTH, MAP_HEIGHT } from '../data/map';
+import { getCharCodeAt, isOnMap, MAP_WIDTH, terrainForCode } from '../data/map';
 import { INITIAL_UNITS } from '../data/initialUnits';
 import { UNIT_STATS } from '../data/units';
-import { GATE_POSITIONS } from '../data/gates';
+import { GATE_POSITIONS, findGateAt } from '../data/gates';
 
 // Gate state enum for tracking modifications
 export enum GateState {
@@ -14,9 +14,17 @@ export enum GateState {
   Destroyed = 3,   // Destroyed by combat (becomes Pavement)
 }
 
+export const MAX_ROUNDS = 15;
+
 export class GameState {
-  // Turn tracking
-  turnCounter: number = 1;
+  // $4FFF counts completed rounds. The player sees the round in progress.
+  turnCounter = 0;
+  get currentRound(): number {
+    return Math.min(this.turnCounter + 1, MAX_ROUNDS);
+  }
+
+  damageIndex = 0; // Low byte of the ROM operand at $1569
+  private readonly destroyedWalls = new Set<number>();
   currentPlayer: Player = Player.Eldoin;
   phase: Phase = Phase.Movement;
 
@@ -59,7 +67,9 @@ export class GameState {
    * Reset game to initial state.
    */
   reset(): void {
-    this.turnCounter = 1;
+    this.turnCounter = 0;
+    this.damageIndex = 0;
+    this.destroyedWalls.clear();
     this.currentPlayer = Player.Eldoin;
     this.phase = Phase.Movement;
     this.selectedUnit = null;
@@ -68,39 +78,31 @@ export class GameState {
     this.initializeUnits();
   }
 
-  /**
-   * Get terrain type at map coordinates.
-   * Derives current terrain from original map + gate state modifications.
-   */
-  getTerrainAt(pos: Coord): TerrainType {
-    if (pos.x < 0 || pos.x >= MAP_WIDTH || pos.y < 0 || pos.y >= MAP_HEIGHT) {
-      return TerrainType.End;
-    }
+  // Keep terrain beneath units separate. An occupied gate can be toggled
+  // and its current terrain will be exposed on departure or death.
+  getTerrainCode(pos: Coord): number {
+    if (!isOnMap(pos.x, pos.y)) return 0x6D;
+    if (this.destroyedWalls.has(pos.y * MAP_WIDTH + pos.x)) return 0x71;
 
-    // Get original terrain
-    const original = getBaseTerrainAt(pos.x, pos.y);
-
-    // Check if this is a gate position that may have been modified
-    const gateIndex = GATE_POSITIONS.findIndex(
-      (g) => g.pos.x === pos.x && g.pos.y === pos.y
-    );
-
-    if (gateIndex !== -1) {
-      const state = this.gateStates[gateIndex]!;
-      switch (state) {
+    const gate = findGateAt(pos);
+    if (gate) {
+      switch (this.getGateState(gate.index)) {
         case GateState.Pavement:
-          return TerrainType.Pavement;
-        case GateState.Meadow:
-          return TerrainType.Meadow;
         case GateState.Destroyed:
-          return TerrainType.Pavement;
-        default:
-          // Original state - return what's on the map
-          return original;
+          return 0x71;
+        case GateState.Meadow:
+          return 0x69;
       }
     }
+    return getCharCodeAt(pos.x, pos.y);
+  }
 
-    return original;
+  getTerrainAt(pos: Coord): TerrainType {
+    return terrainForCode(this.getTerrainCode(pos));
+  }
+
+  destroyWall(pos: Coord): void {
+    this.destroyedWalls.add(pos.y * MAP_WIDTH + pos.x);
   }
 
   /**
@@ -144,17 +146,6 @@ export class GameState {
     for (const unit of this.units) {
       if (this.isUnitAlive(unit)) {
         unit.movement = unit.maxMovement;
-      }
-    }
-  }
-
-  /**
-   * Set movement to 1 for all units at start of attack phase.
-   */
-  setAllMovementToOne(): void {
-    for (const unit of this.units) {
-      if (this.isUnitAlive(unit)) {
-        unit.movement = 1;
       }
     }
   }

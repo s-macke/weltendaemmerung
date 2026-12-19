@@ -3,36 +3,18 @@
 ; Address range: $2013 - $20B6
 ; =============================================================================
 ;
-; SOUND EFFECT USAGE IN GAME:
-;   sub_2013: Water/Sea movement - swooshing wave sound
-;   sub_204C: Deep rumble - used for heavy impacts
-;   sub_2075: Common init routine for other effects
-;   sub_209C: UI click - called before other sounds as setup
-;   sub_20A4: Short confirmation beep
+; $2013 is reached from $0A5F after a successful flying step.
+; $204C is reached from $0B65 for legal river movement by a warship.
+; $2075 sets up the SID for several effects. $209C selects sawtooth
+; with gate on. $20A4 starts and releases a short noise effect.
 ;
-; SID ADSR ENVELOPE TIMING (approximate):
-;   Attack:  0=2ms, 8=100ms, F=8s
-;   Decay:   0=6ms, 4=114ms, F=2.4s
-;   Sustain: 0=off, F=max volume
-;   Release: 0=6ms, 7=300ms, F=2.4s
+; $D418 bits 4, 5 and 6 select low-pass, band-pass and high-pass.
+; The low nibble sets master volume. The AD and SR comments use register
+; nibbles, independent of PAL/NTSC timing and when the gate is released.
 ;
-; =============================================================================
-
-; -----------------------------------------------------------------------------
-; sub_2013 - Swoosh/Wind Sound Effect (Water Movement)
-; -----------------------------------------------------------------------------
-; Creates a sweeping filter effect simulating waves or wind.
-; Called when unit enters water terrain without moving (see $0885-$0A6F).
-;
-; Technique: Ramps filter cutoff from $00 to $C8 over time while
-; all three voices play at different octaves (cascade effect).
-;
-; SID Configuration:
-;   Volume: $2F (max + low-pass filter)
-;   Filter: Resonance=$0 (none), All voices filtered ($07)
-;   ADSR: Attack=$6 (32ms), Decay=$5 (188ms), Sustain=$5, Release=$7 (300ms)
-;   Frequencies: V1=$C8, V2=$64, V3=$32 (octave cascade)
-; -----------------------------------------------------------------------------
+; sub_2013 - Eagle and Bloodsucker movement
+; Filter all three voices. The high cutoff byte runs from $00 to $C7.
+; The high frequency bytes start at $C8, $64 and $32.
 sub_2013:
         LDA #$2F                ; Volume=$F (max), filter mode=$2 (bandpass)
         STA SID_VOLUME
@@ -40,9 +22,9 @@ sub_2013:
         STA SID_RESFLT
         LDA #$8C                ; Initial filter cutoff (high)
         STA SID_FCUTH
-        LDA #$65                ; Attack=$6 (32ms), Decay=$5 (188ms)
+        LDA #$65                ; Attack=$6, Decay=$5
         JSR sub_20E7            ; Set AD for all voices
-        LDA #$57                ; Sustain=$5, Release=$7 (300ms)
+        LDA #$57                ; Sustain=$5, Release=$7
         JSR sub_20F1            ; Set SR for all voices
         LDA #$C8                ; Voice 1 freq hi = $C8 (highest)
         STA SID_V1FREQH
@@ -54,28 +36,28 @@ sub_2013:
         LDY #$00                ; Start filter sweep at 0
 
 L203E:
-        JSR $EEB3               ; KERNAL delay (scan keyboard)
+        JSR KERNAL_DELAY_1MS    ; $EEB3
         STY SID_FCUTH           ; Sweep filter cutoff upward
         INY
-        CPY #$C8                ; Sweep until $C8
+        CPY #$C8                ; Stop before writing $C8
         BNE L203E
         JMP sub_1CE2            ; Gate off, cleanup
 
 ; -----------------------------------------------------------------------------
-; sub_204C - Deep Rumble Sound Effect
+; sub_204C - Warship movement
 ; -----------------------------------------------------------------------------
-; Creates a low-frequency rumble for heavy impacts or earthquakes.
+; The warship path starts the three noise voices on a legal river step.
 ;
 ; SID Configuration:
-;   ADSR: Attack=$C (1s), Decay=$F (2.4s), Sustain=$F, Release=$B (1.5s)
-;   Frequencies: V1=$96, V2=$4B, V3=$25 (low octave cascade)
+;   ADSR: Attack=$C, Decay=$F, Sustain=$F, Release=$B
+;   Frequency high bytes: V1=$96, V2=$4B, V3=$25
 ;   Filter: High resonance ($F7), cutoff=$64 (low)
 ;   Volume: $2F (max + bandpass)
 ; -----------------------------------------------------------------------------
 sub_204C:
-        LDA #$CF                ; Attack=$C (1s), Decay=$F (2.4s)
+        LDA #$CF                ; Attack=$C, Decay=$F
         JSR sub_20E7
-        LDA #$FB                ; Sustain=$F (max), Release=$B (1.5s)
+        LDA #$FB                ; Sustain=$F (max), Release=$B
         JSR sub_20F1
         LDA #$96                ; Voice 1 freq = $96 (low)
         STA SID_V1FREQH
@@ -95,12 +77,12 @@ sub_204C:
 ; sub_2075 - Initialize Sound Voices (Common Setup)
 ; -----------------------------------------------------------------------------
 ; Standard initialization for most sound effects.
-; Called by sub_209C, sub_20A4, sub_2129, sub_2197, etc.
+; Called by sub_209C, sub_20A4, sub_2129, death_sound_2197, etc.
 ;
 ; SID Configuration:
 ;   Volume: $1F (max + low-pass filter)
 ;   Frequencies: V1=$04, V2=$05, V3=$06 (low, close together for chorus)
-;   ADSR: Attack=$5 (16ms), Decay=$A (750ms), Sustain=$F, Release=$C (1s)
+;   ADSR: Attack=$5, Decay=$A, Sustain=$F, Release=$C
 ;   Filter: Cutoff=$82 (mid), Resonance=$F (max)
 ; -----------------------------------------------------------------------------
 sub_2075:
@@ -112,9 +94,9 @@ sub_2075:
         STY SID_V2FREQH         ; Voice 2 freq hi = $05
         INY
         STY SID_V3FREQH         ; Voice 3 freq hi = $06
-        LDA #$5A                ; Attack=$5 (16ms), Decay=$A (750ms)
+        LDA #$5A                ; Attack=$5, Decay=$A
         JSR sub_20E7
-        LDA #$FC                ; Sustain=$F (max), Release=$C (1s)
+        LDA #$FC                ; Sustain=$F (max), Release=$C
         JSR sub_20F1
         LDA #$82                ; Filter cutoff = $82 (mid)
         STA SID_FCUTH
@@ -123,15 +105,15 @@ sub_2075:
         RTS
 
 ; -----------------------------------------------------------------------------
-; sub_209C - UI Click/Beep Sound
+; sub_209C - Start sawtooth waveform
 ; -----------------------------------------------------------------------------
-; Initializes SID chip and plays a short click sound.
-; Used for UI feedback and as setup for other sound effects (e.g., sub_2197).
+; Initialize the voices via $2075 before writing $21 to all controls.
+; Used for UI feedback and as setup for other sound effects (e.g., death_sound_2197).
 ; -----------------------------------------------------------------------------
 sub_209C:
         JSR sub_2075            ; Initialize all 3 SID voices (vol=$1F, freq=$04/$05/$06, ADSR=$5A/$FC, filter=$82/$F7)
-        LDA #$21                ; Delay parameter ($21 = 33 cycles)
-        JMP sub_1CE4            ; Execute short delay and return
+        LDA #$21                ; Sawtooth waveform and gate on
+        JMP sub_1CE4            ; Set all three voice control registers
 
 ; -----------------------------------------------------------------------------
 ; sub_20A4 - Short Confirmation Sound

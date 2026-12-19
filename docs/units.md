@@ -4,80 +4,64 @@ This document describes the unit types, statistics, and initial placement in the
 
 ## Unit Data Structure
 
-Each unit occupies 6 bytes in memory at $5FA0:
+The 292 records start at `$5FA0`, one per placement pair. Record `i` starts at `$5FA0 + 6*i`.
 
-| Offset | Source    | Description                                |
-|--------|-----------|-------------------------------------------|
-| 0      | placement | X coordinate (0-79)                      |
-| 1      | placement | Y coordinate (0-39)                      |
-| 2      | $1017,X   | V (Verteidigung) - can change in combat   |
-| 3      | $1037,X   | B (Bewegung) - current, decreases on move |
-| 4      | $1037,X   | B max - reset value (0 = end of list)     |
-| 5      | map       | Original terrain under unit               |
+| Offset | Source | Description |
+|-------:|--------|-------------|
+| 0 | placement | Zero-based X (0–79) |
+| 1 | placement | Zero-based Y (0–39), or `$FF` when destroyed |
+| 2 | `$1017,X` | Current defense V, reduced by hits |
+| 3 | `$1037,X` | Current movement B, reused for attacks remaining |
+| 4 | `$1037,X` | Maximum movement, copied to offset 3 after each round |
+| 5 | map | Terrain currently under the unit, including any [gate change](torphase.md) |
 
-**Note:** R ($1027) and A ($1047) are NOT stored in the unit record - they are
-looked up from the tables each time they're displayed. Only V and B can change.
+Here X in the source column is the type index. Fields 2–4 use packed BCD. The map stores the unit glyph. The type, range and attack are derived from that glyph and the tables. The lookup at `$1FF6` adds one to each stored coordinate before comparing it with the cursor. See the [save format](save_format.md#why-there-is-no-reliable-terminator) for the reset loops' zero test and the actual end of the array.
 
 ## Unit Types
 
-The game features 16 unit types, displayed on the map using character codes $74-$83.
+A unit glyph is `$74 + type`. Its `ACTION_UNIT` value is `glyph - $69`. The type determines ownership.
 
-**IMPORTANT: Asymmetric Design** - Each player controls different unit types:
-- **Eldoin** (Player 1): Unit types 0-6 (ACTION_UNIT $0B-$11)
-- **Dailor** (Player 2): Unit types 7-15 (ACTION_UNIT $12-$1A)
-
-The ACTION_UNIT index is calculated as: `tile_code - $69`
+- **Eldoin** controls types 0–6, with action indices `$0B–$11`.
+- **Dailor** controls types 7–15, with action indices `$12–$1A`.
 
 ### Unit Statistics
 
-Statistics are stored in tables (values are BCD encoded):
-- $1017 = V (Verteidigung/Defense) - stored in unit record, can change
-- $1027 = R (Reichweite/Range) - constant, read from table
-- $1037 = B (Bewegung/Movement) - stored in unit record, decreases on move
-- $1047 = A (Angriff/Attack) - constant, read from table
+Each table holds 16 packed BCD values. Defense (`V` at `$1017`) and movement (`B` at `$1037`) initialize the unit records. Range (`R` at `$1027`) and attack (`A` at `$1047`) are constant for each type.
 
 ### Eldoin's Units (Types 0-6)
 
-| Idx | German         | English       | R  | B  | A  | V  | Tile | Action |
-|-----|----------------|---------------|----|----|----|----|------|--------|
-| 0   | Schwertträger  | Sword Bearers | 1  | 10 | 4  | 16 | $74  | $0B    |
-| 1   | Bogenschützen  | Archers       | 8  | 10 | 5  | 12 | $75  | $0C    |
-| 2   | Adler          | Eagle         | 2  | 12 | 7  | 11 | $76  | $0D    |
-| 3   | Lanzenträger   | Spear Bearers | 2  | 10 | 5  | 14 | $77  | $0E    |
-| 4   | Kriegsschiff   | Warship       | 8  | 8  | 20 | 18 | $78  | $0F    |
-| 5   | Reiterei       | Cavalry       | 5  | 15 | 6  | 10 | $79  | $10    |
-| 6   | Feldherr       | Commander     | 1  | 10 | 6  | 16 | $7A  | $11*   |
+| Idx | German        | English       | R | B  | A  | V  | Tile  | Action |
+|-----|---------------|---------------|---|----|----|----|-------|--------|
+| 0   | Schwertträger | Sword Bearers | 1 | 10 | 4  | 16 | `$74` | `$0B`  |
+| 1   | Bogenschützen | Archers       | 8 | 10 | 5  | 12 | `$75` | `$0C`  |
+| 2   | Adler         | Eagle         | 2 | 12 | 7  | 11 | `$76` | `$0D`  |
+| 3   | Lanzenträger  | Spear Bearers | 2 | 10 | 5  | 14 | `$77` | `$0E`  |
+| 4   | Kriegsschiff  | Warship       | 8 | 8  | 20 | 18 | `$78` | `$0F`  |
+| 5   | Reiterei      | Cavalry       | 5 | 15 | 6  | 10 | `$79` | `$10`  |
+| 6   | Feldherr      | Commander     | 1 | 10 | 6  | 16 | `$7A` | `$11`  |
 
-\* **Victory Condition**: Destroying Eldoin's Feldherr (ACTION_UNIT $11) wins the game for Dailor.
+Destroying Eldoin's Feldherr (`ACTION_UNIT = $11`) wins the game for Dailor.
 
 ### Dailor's Units (Types 7-15)
 
-| Idx | German        | English        | R  | B  | A  | V  | Tile | Action |
-|-----|---------------|----------------|----|----|----|----|------|--------|
-| 7   | Bogenschützen | Archers        | 8  | 10 | 5  | 12 | $7B  | $12    |
-| 8   | Katapult      | Catapult       | 12 | 9  | 1  | 5  | $7C  | $13    |
-| 9   | Blutsauger    | Bloodsucker    | 1  | 12 | 8  | 10 | $7D  | $14    |
-| 10  | Axtmänner     | Axe Men        | 1  | 10 | 4  | 16 | $7E  | $15    |
-| 11  | Feldherr      | Commander      | 1  | 10 | 6  | 16 | $7F  | $16    |
-| 12  | Lindwurm      | Dragon/Wyrm    | 2  | 10 | 30 | 30 | $80  | $17    |
-| 13  | Rammbock      | Battering Ram  | 1  | 10 | 1  | 5  | $81  | $18    |
-| 14  | Wagenfahrer   | Wagon Drivers  | 7  | 14 | 10 | 16 | $82  | $19    |
-| 15  | Wolfsreiter   | Wolf Riders    | 3  | 12 | 8  | 18 | $83  | $1A    |
+| Idx | German        | English       | R  | B  | A  | V  | Tile  | Action |
+|-----|---------------|---------------|----|----|----|----|-------|--------|
+| 7   | Bogenschützen | Archers       | 8  | 10 | 5  | 12 | `$7B` | `$12`  |
+| 8   | Katapult      | Catapult      | 12 | 9  | 1  | 5  | `$7C` | `$13`  |
+| 9   | Blutsauger    | Bloodsucker   | 1  | 12 | 8  | 10 | `$7D` | `$14`  |
+| 10  | Axtmänner     | Axe Men       | 1  | 10 | 4  | 16 | `$7E` | `$15`  |
+| 11  | Feldherr      | Commander     | 1  | 10 | 6  | 16 | `$7F` | `$16`  |
+| 12  | Lindwurm      | Dragon/Wyrm   | 2  | 10 | 30 | 30 | `$80` | `$17`  |
+| 13  | Rammbock      | Battering Ram | 1  | 10 | 1  | 5  | `$81` | `$18`  |
+| 14  | Wagenfahrer   | Wagon Drivers | 7  | 14 | 10 | 16 | `$82` | `$19`  |
+| 15  | Wolfsreiter   | Wolf Riders   | 3  | 12 | 8  | 18 | `$83` | `$1A`  |
 
-**Note on Shared Names**: Some unit names are shared between factions:
-- "Bogenschützen" (Archers): Types 1 (Eldoin) and 7 (Dailor) - identical stats
-- "Feldherr" (Commander): Types 6 (Eldoin) and 11 (Dailor) - identical stats
-
-However, **only Eldoin's Feldherr (TYPE 6, ACTION_UNIT $11)** triggers the victory condition when destroyed.
+Bogenschützen (1 and 7) and Feldherr (6 and 11) share names and base statistics across factions. Their ownership and movement costs follow their respective type indices. Killing Dailor's Feldherr counts as one Dailor casualty.
 
 ### Unit Name Resolution
 
-The game displays unit names via a non-sequential offset table at `$1D39`. The lookup works as:
-1. Calculate index: `ACTION_UNIT = tile_code - $69`
-2. Look up string offset: `offset = $1D39[ACTION_UNIT]`
-3. Print string from: `$1DBE + offset`
+`$1F1C` derives `ACTION_UNIT`. The byte at `$1D39 + ACTION_UNIT` selects a string at `$1DBE + offset`. `$1E9A` prints through the byte preceding `$5C`. The list below transliterates the umlauts in the custom character set.
 
-**String Offset Table ($1D39):**
 ```
 Index $0B (type 0): offset $37 → SCHWERTTRAEGER
 Index $0C (type 1): offset $45 → BOGENSCHUETZEN
@@ -97,44 +81,19 @@ Index $19 (type 14): offset $B5 → WAGENFAHRER
 Index $1A (type 15): offset $C1 → WOLFSREITER
 ```
 
-**Note**: The disassembly stat table comments at `$1017` have incorrect unit name order.
-The names above are verified from the actual string offset table and string data.
+### Ownership check
 
-### Ownership Check (sub_12D4)
-
-```assembly
-; Eldoin (player 0): owns ACTION_UNIT $0B-$11
-        CPX #$0B        ; If X < $0B, not valid
-        BCC not_owned
-        CPX #$12        ; If X < $12, is Eldoin's
-        BCC is_owned
-
-; Dailor (player 1): owns ACTION_UNIT >= $12
-        CPX #$12        ; If X < $12, not Dailor's
-        BCC not_owned
-        BCS is_owned    ; If X >= $12, is Dailor's
-```
+`$12D4` splits the unit action indices at `$12`. This also explains the threshold in the [west-edge check](victory_conditions.md). The starting X coordinate is unreliable for ownership. Five Eldoin units start at `x >= 40`.
 
 ## Initial Unit Placement
 
-Unit placement data is stored at $1057 in `disassembly/$0FAC-$12B0_game_logic.asm`.
+The [placement routine](../disassembly/$0FAC-$12B0_game_logic.asm) at `$0FAC–$1016` reads `$1057–$12B0`. The stream has 17 type markers (type 9 occurs twice), 292 distinct coordinate pairs and a final `$FF`. A marker `$80–$8F` sets the type for all following pairs until the next marker.
 
-![Map with Units](../assets/map_with_units.png)
+| Faction | Types in order | Starting counts in that order | Total |
+|---------|----------------|--------------------------------|------:|
+| Eldoin | 0–6 | 27, 34, 16, 31, 6, 18, 1 | 133 |
+| Dailor | 7–15 | 35, 4, 20, 66, 1, 2, 4, 8, 19 | 159 |
 
-### Placement Table Format ($1057)
+For each pair the routine copies X and Y, defense and both movement fields. It replaces the map cell with `$74 + type` and saves the previous terrain in field 5. The lone Eldoin Feldherr starts at zero-based `(19,12)`. Only Dailor has a live counter, initialized to binary `$9F` at `$4FF0`.
 
-```
-$8X       - Unit type marker (X = 0-15)
-X, Y      - Coordinate pairs (repeat for each unit)
-$FF       - End of data
-```
-
-### Initialization Routine
-
-The placement routine at `sub_0FAC` ($0FAC-$1012):
-1. Reads unit type markers ($80-$8F)
-2. For each coordinate pair:
-   - Stores X,Y in unit data array
-   - Copies movement and attack values from stats tables
-   - Places unit character ($74+type) on map
-   - Stores original terrain in unit record
+![Starting positions, Eldoin in yellow and Dailor in black](../assets/map_with_units.png)

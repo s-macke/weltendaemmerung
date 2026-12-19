@@ -5,7 +5,6 @@ and output TypeScript data files for the web port.
 """
 
 from pathlib import Path
-import json
 
 # Binary file location
 BINARY_PATH = Path(__file__).parent.parent / "disassembly" / "archive" / "weltendaemmerung.bin"
@@ -21,21 +20,6 @@ MAP_HEIGHT = 40
 # Binary starts at $0801, so offset = address - $0801 + 2
 MAP_DATA_OFFSET = 0x0F89    # $1788 - $0801 + 2
 UNIT_DATA_OFFSET = 0x0858   # $1057 - $0801 + 2
-
-# Terrain character codes
-TERRAIN_CODES = {
-    0x69: 'Meadow1',
-    0x6A: 'Meadow2',
-    0x6B: 'River',
-    0x6C: 'Forest',
-    0x6D: 'End',
-    0x6E: 'Swamp',
-    0x6F: 'Gate',
-    0x70: 'Mountains',
-    0x71: 'Pavement',
-    0x72: 'Wall1',
-    0x73: 'Wall2',
-}
 
 # Compact string representation mapping
 # Char code -> single character for compact map strings
@@ -82,51 +66,30 @@ UNIT_INFO = [
 
 
 def decompress_map(binary_data: bytes) -> list[int]:
-    """
-    Decompress the map data using the game's RLE algorithm.
-
-    Algorithm (from sub_1721):
-    - Read byte from source
-    - If byte == $FF: terminate
-    - If byte < $04: output (byte + $72) once
-    - Otherwise:
-      - High nibble = repeat count
-      - Low nibble: terrain code calculation
-        - If < 8: terrain = nibble + $6A
-        - If >= 8: terrain = nibble - $11 + $6A (wraps around)
-    """
-    map_data = []
-    offset = MAP_DATA_OFFSET
-
-    while len(map_data) < MAP_WIDTH * MAP_HEIGHT:
-        byte = binary_data[offset]
-        offset += 1
-
+    """Run the $1721 decoder, including the $1766 meadow variation on fresh boot."""
+    # Only the low operand byte changes. After $08FF it reads $0800 (zero
+    # before the BASIC program), then $0801 again.
+    page = bytes([0]) + binary_data[2:257]
+    meadow = 1
+    cells = []
+    for byte in binary_data[MAP_DATA_OFFSET:]:
         if byte == 0xFF:
-            break
-
-        if byte < 0x04:
-            # Special case: output (byte + $72) once
-            terrain = byte + 0x72
-            map_data.append(terrain)
-        else:
-            # RLE: high nibble = count, low nibble = terrain code
-            count = (byte >> 4) & 0x0F
-            low = byte & 0x0F
-
-            if low < 0x08:
-                terrain = low + 0x6A
+            if len(cells) != MAP_WIDTH * MAP_HEIGHT:
+                raise ValueError(f"Unexpected map size: {len(cells)}")
+            return cells
+        if byte < 4:
+            cells.append(0x72 + byte)
+            continue
+        count, nibble = divmod(byte, 16)
+        terrain = 0x6A + nibble - (0x11 if nibble >= 8 else 0)
+        # X counts down after the first write. An initial zero wraps.
+        for _ in range(count or 256):
+            if terrain in (0x69, 0x6A):
+                cells.append(0x69 + (page[meadow] & 1))
+                meadow = (meadow + 1) & 0xFF
             else:
-                # 6502 subtraction with underflow: low - $11 wraps
-                terrain = ((low - 0x11) & 0xFF) + 0x6A
-                # Clamp to valid range
-                if terrain > 0x83:
-                    terrain = terrain & 0xFF
-
-            for _ in range(count):
-                map_data.append(terrain)
-
-    return map_data
+                cells.append(terrain)
+    raise ValueError("Missing map terminator")
 
 
 def parse_unit_placement(binary_data: bytes) -> list[dict]:
@@ -172,24 +135,6 @@ def parse_unit_placement(binary_data: bytes) -> list[dict]:
     return units
 
 
-def convert_terrain_to_enum(char_code: int) -> str:
-    """Convert character code to terrain enum value."""
-    terrain_map = {
-        0x69: 'TerrainType.Meadow',
-        0x6A: 'TerrainType.Meadow',  # Variant 2, same as meadow
-        0x6B: 'TerrainType.River',
-        0x6C: 'TerrainType.Forest',
-        0x6D: 'TerrainType.End',
-        0x6E: 'TerrainType.Swamp',
-        0x6F: 'TerrainType.Gate',
-        0x70: 'TerrainType.Mountains',
-        0x71: 'TerrainType.Pavement',
-        0x72: 'TerrainType.Wall',
-        0x73: 'TerrainType.Wall',  # Variant 2, same as wall
-    }
-    return terrain_map.get(char_code, 'TerrainType.Meadow')
-
-
 def generate_map_ts(map_data: list[int]) -> str:
     """Generate TypeScript file with compact string-based map data."""
     lines = [
@@ -202,7 +147,7 @@ def generate_map_ts(map_data: list[int]) -> str:
         "export const MAP_HEIGHT = 40;",
         "",
         "// Compact map representation - each character represents one tile",
-        "// Terrain: M/m=Meadow, R=River, F=Forest, E=End, S=Swamp, G=Gate, X=Mountains, P=Pavement, W/w=Wall",
+        "// Terrain: M/m=Meadow, R=River, F=Forest, E=End phase, S=Swamp, G=Gate, X=Mountains, P=Pavement, W/w=Wall",
         "// Frame elements: 1-8 (fortress walls, map to Wall for game logic)",
         "const MAP_STRINGS: string[] = [",
     ]
@@ -212,7 +157,7 @@ def generate_map_ts(map_data: list[int]) -> str:
         row_start = y * MAP_WIDTH
         row_end = row_start + MAP_WIDTH
         row_data = map_data[row_start:row_end]
-        row_str = ''.join(CODE_TO_CHAR.get(v, '?') for v in row_data)
+        row_str = ''.join(CODE_TO_CHAR[v] for v in row_data)
         lines.append(f'  "{row_str}",')
 
     lines.append("];")
@@ -226,49 +171,36 @@ def generate_map_ts(map_data: list[int]) -> str:
     lines.append("};")
     lines.append("")
 
-    # Character to terrain type mapping
-    lines.append("// Character to terrain type mapping")
-    lines.append("const CHAR_TO_TERRAIN: Record<string, TerrainType> = {")
-    terrain_mappings = []
-    for char, code in sorted(CHAR_TO_CODE.items()):
-        if char in '12345678':
-            terrain_mappings.append(f"'{char}': TerrainType.Wall")
-        elif char == 'M' or char == 'm':
-            terrain_mappings.append(f"'{char}': TerrainType.Meadow")
-        elif char == 'W' or char == 'w':
-            terrain_mappings.append(f"'{char}': TerrainType.Wall")
-        elif char == 'R':
-            terrain_mappings.append(f"'{char}': TerrainType.River")
-        elif char == 'F':
-            terrain_mappings.append(f"'{char}': TerrainType.Forest")
-        elif char == 'E':
-            terrain_mappings.append(f"'{char}': TerrainType.End")
-        elif char == 'S':
-            terrain_mappings.append(f"'{char}': TerrainType.Swamp")
-        elif char == 'G':
-            terrain_mappings.append(f"'{char}': TerrainType.Gate")
-        elif char == 'X':
-            terrain_mappings.append(f"'{char}': TerrainType.Mountains")
-        elif char == 'P':
-            terrain_mappings.append(f"'{char}': TerrainType.Pavement")
-    lines.append(f"  {', '.join(terrain_mappings)}")
-    lines.append("};")
+    # Logic and rendering use the same raw codes, even after siege or gate actions.
+    terrain_types = ['Meadow', 'Meadow', 'River', 'Forest', 'End', 'Swamp',
+                     'Gate', 'Mountains', 'Pavement', 'Wall', 'Wall']
+    lines.append("// The fortress glyphs below $69 also display as walls.")
+    lines.append("const TERRAIN_TYPES = [")
+    for code, name in enumerate(terrain_types, 0x69):
+        lines.append(f"  TerrainType.{name}, // ${code:02X}")
+    lines.append("];")
+    lines.append("")
+    lines.append("export function terrainForCode(code: number): TerrainType {")
+    lines.append("  return TERRAIN_TYPES[code - 0x69] ?? TerrainType.Wall;")
+    lines.append("}")
+    lines.append("")
+
+    lines.append("export function isOnMap(x: number, y: number): boolean {")
+    lines.append("  return Number.isInteger(x) && Number.isInteger(y) &&")
+    lines.append("    x >= 0 && x < MAP_WIDTH && y >= 0 && y < MAP_HEIGHT;")
+    lines.append("}")
     lines.append("")
 
     # Helper functions
     lines.append("// Get terrain at map coordinates")
     lines.append("export function getTerrainAt(x: number, y: number): TerrainType {")
-    lines.append("  if (x < 0 || x >= MAP_WIDTH || y < 0 || y >= MAP_HEIGHT) {")
-    lines.append("    return TerrainType.End;")
-    lines.append("  }")
-    lines.append("  const char = MAP_STRINGS[y]![x]!;")
-    lines.append("  return CHAR_TO_TERRAIN[char] ?? TerrainType.End;")
+    lines.append("  return terrainForCode(getCharCodeAt(x, y));")
     lines.append("}")
     lines.append("")
 
     lines.append("// Get raw char code at map coordinates (for rendering)")
     lines.append("export function getCharCodeAt(x: number, y: number): number {")
-    lines.append("  if (x < 0 || x >= MAP_WIDTH || y < 0 || y >= MAP_HEIGHT) {")
+    lines.append("  if (!isOnMap(x, y)) {")
     lines.append("    return 0x6D; // End marker")
     lines.append("  }")
     lines.append("  const char = MAP_STRINGS[y]![x]!;")

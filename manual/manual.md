@@ -1,205 +1,114 @@
-# Weltendaemmerung - Game Manual
+# Weltendämmerung · Web game manual
 
-**A Fantasy Strategy Game for Two Commanders**
+![Weltendämmerung title screen](title.png)
 
----
+Two players share one screen to decide who rules Thainfal. **Eldoin** commands the 133 yellow defenders. **Dailor** commands the 159 dark invaders. [Play in the browser](https://s-macke.github.io/weltendaemmerung/).
 
-## Introduction
+## Victory conditions
 
-![Weltendaemmerung Title Screen](title.png)
+| If this happens | Winner |
+|-----------------|--------|
+| Any Dailor unit reaches the **leftmost column** of the map | Dailor, immediately |
+| Eldoin's Commander is killed | Dailor, immediately |
+| The last Dailor unit is killed | Eldoin, immediately |
+| Both players finish all three phases of round 15 | Eldoin |
 
-Weltendaemmerung (Twilight of the Worlds) is a turn-based fantasy strategy game for two players. Each player takes the role of a commander leading their army in the mythical land of Thainfal.
+Dailor can win without attacking the Commander. Eldoin needs to guard the whole western edge, including routes over mountains and walls. Dailor's own Commander can fall without ending the game.
 
-**Players:**
-- **Eldoin** - Commands the western forces (yellow units)
-- **Dailor** - Commands the eastern forces (dark units)
+After victory, press **Enter** or choose **PLAY AGAIN** to return to the title. Start another game to reset both armies, the gates and the round counter.
 
----
+## Getting started
 
-## Getting Started
+Click **START GAME** or press **Enter**. The map opens on Eldoin's side. Move the pointer over a unit to see its name and statistics.
 
-Click **START GAME** or press **Enter** to begin.
+| Control | Action |
+|---------|--------|
+| Arrow keys, pointer near a map edge or touch drag | Scroll the map |
+| Left click or tap | Select a unit, choose a destination or target, or operate a gate |
+| Right click | Cancel selection |
+| **END TURN** or **Space** | Finish the current player's part of the current phase |
 
-### Controls
+You can also click an uncovered **ENDE** corner to finish. If a selected unit can move there, clicking the corner moves it instead. Right-click first to cancel the selection.
 
-- **Arrow Keys** - Scroll the map
-- **Click** - Select units
-- **Right-Click** - Deselect
-- **END TURN** button - Advance to next phase
+## Turn structure
 
----
+Each numbered turn is one full round. **Eldoin goes first in every phase.**
 
-## Turn Structure
+| Phase | First | Then |
+|-------|-------|------|
+| MOV · Movement | Eldoin moves | Dailor moves |
+| ATK · Attack | Eldoin attacks | Dailor attacks |
+| FOR · Fortification | Eldoin operates gates | Dailor operates gates |
 
-The game alternates between players in three phases per round:
+Take as many legal actions as you want before pressing **END TURN**. You can pass without acting. The number in the header changes only after Dailor finishes FOR. **Turn 15 is fully playable.**
 
-| Phase   | Description                       |
-|---------|-----------------------------------|
-| **MOV** | Movement Phase - move your units  |
-| **ATK** | Attack Phase - engage in combat   |
-| **FOR** | Fortification Phase - build gates |
+## Movement phase (MOV)
 
-Each player completes all three phases before the round ends. Eldoin always moves first.
+![Eldoin movement phase with reachable destinations](movement-phase.png)
 
----
+1. Select one of your units. The highlighted area shows the cells it can reach.
+2. Point at a destination to preview the route. Click to follow it. Every step goes up, down, left or right.
+3. Keep moving while the unit has points left, or switch to another unit. Each unit gets its full allowance back next round.
 
-## Movement Phase (MOV)
+**You pay for the cell you leave.** A Sword Bearer pays one point to go from meadow into forest, then two to leave the forest. With just one point left, the unit can still take one legal step. The balance stops at zero. No unit can enter or pass through an occupied cell.
 
-![Movement Phase](movement-phase.png)
-*The game map showing Eldoin's turn during movement phase*
+### Terrain reference
 
-During this phase, you can move your units across the map.
+| Terrain | Cost to leave | Who can enter |
+|---------|--------------:|---------------|
+| Meadow or pavement | 1 | All except Warships |
+| River | 1–5 | All units, including ground troops |
+| Forest | 1–7 | All except Warships |
+| Swamp | 1–7 | All except Warships |
+| Mountains, closed gates and walls | 1 | Eagles and Bloodsuckers |
+| ENDE corner | 1 | All except Warships |
 
-### How to Move
+Eagles and Bloodsuckers fly over any terrain for one point per step. Warships stay on rivers. Dragons move on the ground. See [costs by unit](../docs/movement.md#unit-cost-summary).
 
-1. Click on one of your units to select it
-2. Click on an adjacent tile to move
-3. Movement costs points based on terrain
+## Attack phase (ATK)
 
-### Movement Points
+![Eldoin attack phase with range and available targets](attack-phase.png)
 
-Each unit has a maximum movement value. Moving costs points:
+Select one of your units with **Act 1/1**, then click an enemy or an eligible structure. The second click resolves the attack. An invalid target cancels selection without spending the attack. Each unit gets **one successful attack** per attack phase. You can scroll to aim, but units stay in place.
 
-| Terrain   | Cost                 |
-|-----------|----------------------|
-| Meadow    | 1                    |
-| Pavement  | 1                    |
-| River     | 1-5 (varies by unit) |
-| Forest    | 1-7 (varies by unit) |
-| Swamp     | 1-7 (varies by unit) |
-| Mountains | Blocked              |
-| Gate      | Blocked              |
-| Wall      | Blocked              |
+### Range and damage
 
-**Special Units:**
-- **Flying units** (Eagle, Bloodsucker) can cross any terrain for 1 point
-- **Warships** can only move on rivers
+Attacks can travel diagonally and cross obstacles. The game rounds distance down. At range 1, all eight neighboring cells are in reach. At range 2, a target two cells across and two down is in reach, while a target three cells straight ahead is too far.
 
-Movement is **orthogonal only** - you cannot move diagonally.
+Damage equals **Atk plus a bonus of 0–4**. Both players draw from the same repeating [C64 bonus sequence](../docs/attack.md#bonus-sequence). Only hits on units advance it. The first hit gets +3. Damage reduces **Def**. A unit at zero defense is destroyed.
 
----
+### Siege
 
-## Attack Phase (ATK)
+Catapults and Dragons can destroy fortress masonry, certain wall sections and closed western gates. Battering Rams can destroy those gates. Some wall sections look similar and withstand siege. Use the white target outlines to identify eligible structures. A unit standing on a structure covers it.
 
-![Attack Phase](attack-phase.png)
-*Combat during the attack phase*
+A successful siege leaves pavement. Destroyed gates cannot be rebuilt.
 
-During this phase, you can attack enemy units.
+## Fortification phase (FOR)
 
-### How to Attack
+![Eldoin gate phase with eligible gate sites highlighted](fortification-phase.png)
 
-1. Click on one of your units to select it as the attacker
-2. Click on an enemy unit within range to attack
+Click a highlighted gate site to open or close it. Eldoin controls ten sites and opens gates to pavement. Dailor controls three and opens them to meadow. Clicking again closes the gate. There is no limit on toggles during your phase.
 
-### Range
+You can operate a gate even with a unit on top. The unit stays put. The new terrain remains when it leaves.
 
-Attacks can be made in **any direction**, including diagonally. Each unit has a range value that determines how far they can attack.
+## Status display
 
-| Range | What it Means                            |
-|-------|------------------------------------------|
-| 1     | Adjacent tiles only (melee)              |
-| 2-3   | Short range (can hit diagonal neighbors) |
-| 5-8   | Medium range                             |
-| 12    | Long range (Catapult only)               |
+The header shows the current player, phase and round. The bar below the map shows terrain and the unit under the pointer. When you point at empty terrain it can also show the selected unit.
 
-### Damage
+| Stat | Meaning |
+|------|---------|
+| Rng | Attack range |
+| Mov | Movement left / maximum |
+| Act | Attacks left / maximum, shown during ATK |
+| Atk | Base attack damage |
+| Def | Current / starting defense |
 
-Damage is calculated as: **Attack Value + Random Modifier (0-4)**
+See the [unit reference](../docs/units.md#unit-statistics) for all 16 types.
 
-The target's defense is reduced by the damage dealt. When defense reaches 0, the unit is destroyed.
+## Strategic tips
 
-### One Attack Per Unit
+**Eldoin** can use walls to funnel ground units. Keep archers near open routes to the western edge. A single Bloodsucker getting through ends the game.
 
-Each unit can only attack **once per attack phase**.
+**Dailor** can threaten two objectives at once. Send a flier west while siege units open a path to the Commander. Use the movement phase of turn 15 even if you have no time for another round.
 
----
-
-## Fortification Phase (FOR)
-
-![Fortification Phase](fortification-phase.png)
-*Building gates during the fortification phase*
-
-During this phase, you can modify gates at fixed positions on the map.
-
-### Building Gates
-
-1. Click on a valid gate position
-2. A gate will be opened or closed
-
-### Strategic Note
-
-Gates destroyed in combat by siege units cannot be rebuilt at that location.
-
----
-
-## Victory Conditions
-
-The game can end in three ways:
-
-| Condition                        | Winner | Strategy           |
-|----------------------------------|--------|--------------------|
-| **Turn 15 reached**              | Eldoin | Survive and defend |
-| **Eldoin's Commander destroyed** | Dailor | Hunt the Commander |
-| **All Dailor units destroyed**   | Eldoin | Total war          |
-
-**Key Insight:** Eldoin wins by surviving; Dailor must strike decisively before turn 15.
-
----
-
-### Unit Statistics
-
-| Stat    | Meaning                  |
-|---------|--------------------------|
-| **Rng** | Attack range in tiles    |
-| **Mov** | Movement points per turn |
-| **Atk** | Base attack damage       |
-| **Def** | Defense/health points    |
-
----
-
-## Terrain Reference
-
-| Terrain   | Color       | Notes                           |
-|-----------|-------------|---------------------------------|
-| Meadow    | Green/Black | Standard terrain                |
-| River     | Blue        | Slows most units; Warships only |
-| Forest    | Red/Green   | Slows movement                  |
-| Swamp     | Blue        | Difficult terrain               |
-| Mountains | Gray        | Impassable (except flying)      |
-| Pavement  | Gray        | Roads, fast travel              |
-| Gate      | Gray        | Fortification point             |
-| Wall      | Gray        | Impassable barrier              |
-
----
-
-## Strategic Tips
-
-### For Eldoin (Defender)
-
-1. **Protect your Commander** - Losing the Commander means instant defeat
-2. **Use terrain** - Mountains and walls funnel enemy movement
-3. **Play defensively** - You win at turn 15 if you survive
-4. **Guard the gates** - Use fortification phase to control chokepoints
-
-### For Dailor (Attacker)
-
-1. **Hunt the Commander** - Your fastest path to victory
-2. **Use siege units** - Catapult, Dragon, and Battering Ram destroy fortifications
-3. **Strike fast** - You must win before turn 15
-4. **Leverage numbers** - You have more units; use them aggressively
-
----
-
-## Status Display
-
-The screen shows:
-
-- **Current player** (ELDOIN or DAILOR)
-- **Phase indicators** (MOV / ATK / FOR) - active phase is highlighted
-- **Turn counter** showing current turn out of 15
-- **Terrain type** at cursor position
-- **Unit statistics** when a unit is selected: `Rng: Mov: Atk: Def:`
-
----
-
-*Victory awaits the Lords of Thainfal!*
+The browser game is silent and has no disk saves. For the original C64 controls and between-round save prompt, see [program flow](../docs/program_flow.md).

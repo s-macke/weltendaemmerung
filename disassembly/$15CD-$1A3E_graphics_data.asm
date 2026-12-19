@@ -7,7 +7,8 @@
 ; ---------------------------
 ; 38 custom 8x8 pixel tiles are stored here and copied to $E2F0 at runtime.
 ; Since character set base is at $E000, these tiles map to character codes:
-;   - Tile 0-10  -> Char $5E-$68 (94-104)  -> Color: Dark Gray ($0B) -> UI/Border
+;   - Tiles 0-2  -> Char $5E-$60 (94-96)   -> Text glyphs Ü, Ä and a blank
+;   - Tiles 3-10 -> Char $61-$68 (97-104)  -> Frame and fortress walls, dark gray on map
 ;   - Tile 11-12 -> Char $69-$6A (105-106) -> Color: Black ($00)     -> Terrain
 ;   - Tile 13    -> Char $6B (107)         -> Color: Blue ($06)      -> Terrain
 ;   - Tile 14    -> Char $6C (108)         -> Color: Red ($02)       -> Terrain
@@ -23,7 +24,7 @@
 ;   Tile 12 -> Char $6A -> Index 1 -> Wiese (Meadow) variant 2
 ;   Tile 13 -> Char $6B -> Index 2 -> Fluss (River)
 ;   Tile 14 -> Char $6C -> Index 3 -> Wald (Forest)
-;   Tile 15 -> Char $6D -> Index 4 -> Ende (End-Marker)
+;   Tile 15 -> Char $6D -> Index 4 -> Ende (End phase)
 ;   Tile 16 -> Char $6E -> Index 5 -> Sumpf (Swamp)
 ;   Tile 17 -> Char $6F -> Index 6 -> Tor (Gate)
 ;   Tile 18 -> Char $70 -> Index 7 -> Gebirge (Mountains)
@@ -75,21 +76,22 @@ L15E5:
 ; Bit value 1 = foreground color, 0 = background color
 ;
 ; TILE LAYOUT:
-;   Tiles 0-10  ($5E-$68): UI border/frame elements
+;   Tiles 0-2   ($5E-$60): Ü, Ä and a blank
+;   Tiles 3-10  ($61-$68): Frame pieces also used for fortress walls
 ;   Tile 11 ($69): Wiese (Meadow) - sparse dot pattern (variant 1)
 ;   Tile 12 ($6A): Wiese (Meadow) - sparse dot pattern (variant 2)
 ;   Tile 13 ($6B): Fluss (River) - water/wave pattern
 ;   Tile 14 ($6C): Wald (Forest) - tree shape
-;   Tile 15 ($6D): Ende (End-Marker) - boundary marker
+;   Tile 15 ($6D): Ende (End phase) - boundary marker
 ;   Tile 16 ($6E): Sumpf (Swamp) - marshy pattern
 ;   Tile 17 ($6F): Tor (Gate) - gate structure
 ;   Tile 18 ($70): Gebirge (Mountains) - mountain pattern
 ;   Tile 19 ($71): Pflaster (Pavement) - road pattern
-;   Tiles 20-21 ($72-$73): Additional terrain patterns
-;   Tiles 22-28 ($74-$7A): Unit type icons (Yellow)
-;   Tiles 29-37 ($7B-$83): Additional unit icons (Black)
+;   Tiles 20-21 ($72-$73): Wall variants. Only $72 has action index 9.
+;   Tiles 22-28 ($74-$7A): Eldoin units (yellow)
+;   Tiles 29-37 ($7B-$83): Dailor units (black)
 ; -----------------------------------------------------------------------------
-; Tile 0-1 (Char $5E-$5F): Dark Gray - Border/frame characters
+; Tiles 0-1 ($5E-$5F) draw Ü and Ä for PETSCII $FF and $DF, followed by blank $60.
         .byte $66, $00, $66, $66, $66, $66, $3C, $00, $DB, $3C, $66, $7E, $66, $66, $66, $00  ; f.ffff<..<f~fff.
         .byte $00, $00, $00, $00, $00, $00, $00, $00, $7F, $FF, $C0, $DF, $DF, $D8, $DB, $DA  ; .............X.Z
         .byte $FE, $FF, $03, $FB, $FB, $1B, $DB, $5B, $DA, $DB, $D8, $DF, $DF, $C0, $FF, $7F  ; .......[Z.X.....
@@ -122,7 +124,7 @@ L15E5:
 ;   $FF       - End of data (terminate)
 ;   $00-$03   - Output character code (byte + $72) once
 ;   $04-$FE   - RLE encoded:
-;               - High nibble = repeat count (1-15)
+;               - High nibble = count (zero would wrap to 256)
 ;               - Low nibble  = terrain code:
 ;                 - If < 8: terrain = nibble + $6A
 ;                 - If >= 8: terrain = (nibble - $11) + $6A
@@ -132,11 +134,11 @@ L15E5:
 ;   $6A: Wiese (Meadow)      $70: Gebirge (Mountains)
 ;   $6B: Fluss (River)       $71: Pflaster (Pavement)
 ;   $6C: Wald (Forest)       $72: Mauer (Wall)
-;   $6D: Ende (End-Marker)   $73: Mauer (Wall)
+;   $6D: Ende (End phase)   $73: Mauer (Wall)
 ;   $6E: Sumpf (Swamp)
 ;
-; Source: $1788 (compressed map data, ~700 bytes)
-; Dest:   $5000 (decompressed map, 3200 bytes)
+; Source: $1788-$1A3E (695 bytes including $FF)
+; Dest:   $5000-$5C7F (3200 bytes)
 ; -----------------------------------------------------------------------------
 sub_1721:
         LDA #$88
@@ -189,12 +191,11 @@ loc_1759:
 ; -----------------------------------------------------------------------------
 ; sub_1766 - Vary Meadow Tile During Map Decompression
 ; -----------------------------------------------------------------------------
-; Adds visual variation to terrain by alternating between two meadow variants.
-; If input is $69 or $6A (both Meadow variants), reads from BASIC header ($0801+),
-; masks to 0-1, and adds to $69 to produce either $69 or $6A.
-; Uses self-modifying code to cycle through memory addresses.
+; For each meadow, take bit 0 from the byte at the modified address.
+; Only $176F increments. Read $0801 through $08FF, then $0800 and repeat.
+; On fresh boot this produces 781 $69 cells and 638 $6A cells.
 ; Input: A = terrain character code
-; Output: A = possibly modified terrain code ($69 or $6A, both Meadow)
+; Output: A = $69 or $6A for meadow. All other codes are unchanged.
 ; -----------------------------------------------------------------------------
 sub_1766:
         CMP #$69                ; Is it Meadow variant 1 ($69)?

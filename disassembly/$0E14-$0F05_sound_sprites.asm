@@ -1,10 +1,10 @@
 ; =============================================================================
-; Sound Initialization and Sprite Handling
+; SID, Raster IRQ and Fire Button Dispatch
 ; Address range: $0E14 - $0F05
 ; =============================================================================
 ;
 ; This module handles:
-; 1. SID chip initialization for background ambient sound
+; 1. SID setup for the transition into play
 ; 2. IRQ setup for raster-based effects
 ; 3. Fire button action dispatch based on game phase
 ;
@@ -19,42 +19,41 @@
 ; =============================================================================
 
 ; -----------------------------------------------------------------------------
-; sub_0E14 - Initialize SID for Ambient Background Sound
+; sub_0E14 - Initialize SID for the title-to-map transition
 ; -----------------------------------------------------------------------------
-; Called during game initialization to set up continuous ambient audio.
-; Creates a low rumbling/wind sound using filtered noise.
+; Called at $1C88 and $1CBC to set up filtered noise for the two sweeps.
 ;
 ; Configuration:
-;   Volume: $4F (max volume + low-pass filter mode)
+;   Volume: $4F (max volume + high-pass filter mode)
 ;   Filter: Resonance=$F (max), voices 1+2 through filter
 ;   Voices 1&2: Noise waveform ($81), slow attack ($8F), quick release ($F1)
-;   Voice 3: Triangle wave, different ADSR for variation
+;   Voice 3: Separate envelope and high frequency byte
 ;   Filter cutoff: $C8 (moderately high)
 ; -----------------------------------------------------------------------------
 sub_0E14:
-        LDA #$4F                ; Volume=$F (max), Filter mode=$4 (bandpass)
+        LDA #$4F                ; Volume=$F (max), Filter mode=$4 (high-pass)
         STA SID_VOLUME
         LDA #$F3                ; Resonance=$F (max), Filter voices 1+2
         STA SID_RESFLT
         LDX #$01
-        STX $0343               ; Initialize ambient sound state flag
+        STX $0343               ; Set scratch byte $0343
         DEX
-        STX $0344               ; Clear secondary state flag
-        LDA #$8F                ; Attack=$8 (100ms), Decay=$F (2.4s)
+        STX $0344               ; Clear scratch byte $0344
+        LDA #$8F                ; Attack=$8, Decay=$F
         JSR sub_20E7            ; Set AD for all voices
-        LDA #$04                ; Voice 3: Attack=$0 (2ms), Decay=$4 (114ms)
+        LDA #$04                ; Voice 3: Attack=$0, Decay=$4
         STA SID_V3AD
-        LDA #$F1                ; Sustain=$F (max), Release=$1 (24ms)
+        LDA #$F1                ; Sustain=$F (max), Release=$1
         JSR sub_20F1            ; Set SR for all voices
-        LDA #$F7                ; Voice 3: Sustain=$F, Release=$7 (300ms)
+        LDA #$F7                ; Voice 3: Sustain=$F, Release=$7
         STA SID_V3SR
         LDA #$81                ; Waveform: Noise ($80) + Gate on ($01)
         STA SID_V1CTRL          ; Voice 1: noise generator
         STA SID_V2CTRL          ; Voice 2: noise generator
-        STA SID_V1FREQH         ; Voice 1 freq hi = $81 (low pitch)
+        STA SID_V1FREQH         ; Voice 1 frequency high byte
         LDA #$01
-        STA SID_V2FREQL         ; Voice 2 freq lo = $01 (very low pitch)
-        LDA #$64                ; Voice 3 freq hi = $64 (medium pitch)
+        STA SID_V2FREQL         ; Voice 2 frequency low byte
+        LDA #$64                ; Voice 3 frequency high byte
         STA SID_V3FREQH
         LDA #$C8                ; Filter cutoff = $C8 (mid-high)
         STA SID_FCUTH
@@ -64,8 +63,8 @@ sub_0E14:
 ; sub_0E56 - Setup Raster IRQ for Visual Effects
 ; -----------------------------------------------------------------------------
 ; Configures a raster interrupt for screen split effects.
-; The IRQ handler (at $0E7A) manages border color cycling and
-; game state updates synchronized to the display.
+; The IRQ handler (at $0E7A) manages the playfield/status background
+; split and updates the river glyph at $E358-$E35F.
 ; -----------------------------------------------------------------------------
 sub_0E56:
         SEI
@@ -86,83 +85,70 @@ sub_0E56:
         RTS
 
 ; -----------------------------------------------------------------------------
-; IRQ Handler at $0E7A (raw bytes - disassembly provided in comments)
-; -----------------------------------------------------------------------------
-; This is the raster IRQ handler set up by sub_0E56.
-; It manages screen split timing for border color changes.
-;
-; Disassembly:
-; $0E7A: LDA $D019      ; Acknowledge VIC IRQ
-;        STA $D019
-;        BMI $0EAA      ; Branch if raster IRQ flag set (bit 7)
-;        DEC $0348      ; Decrement IRQ counter
-;        BNE $0EA6      ; If not zero, skip update
-;        CLD            ; Clear decimal mode
-;        LDX #$06       ; Loop counter for color table
-; $0E86: JSR $1B22      ; Call color update routine
-;        LDY $E35F      ; Load from color table index
-;        LDA $E358,X    ; Load color value from table
-;        ASL A          ; Shift for color lookup
-;        ADC #$00       ; Add carry
-;        STA $E359,X    ; Store back to color table
-;        DEX            ; Next color
-;        BPL $0E86      ; Loop while X >= 0
-;        JSR $1B28      ; Finalize color update
-;        TYA            ; Transfer Y to A
-;        ASL A          ; Shift
-;        ADC #$00       ; Add carry
-;        STA $E358      ; Store master color
-;        LDA #$07       ; Reset IRQ counter
-;        STA $0348
-;        JMP $EA7E      ; Return from IRQ (KERNAL)
-; $0EA6: LDA $D012      ; Check raster position
-;        CMP #$DC       ; Compare to threshold (220)
-;        BCS $0EB7      ; If >= 220, branch to bottom handler
-;        LDA #$05       ; Set border color (green)
-;        STA $D021      ; Store to border color register
-;        LDA #$DC       ; Next raster compare value
-;        STA $D012      ; Set raster compare
-;        JMP $FEBC      ; Return from IRQ (KERNAL)
-; $0EB7: LDA #$06       ; Set border color (blue)
-;        STA $D021
-;        LDA #$00       ; Next raster at top of screen
-;        STA $D012
-;        JMP $FEBC      ; Return from IRQ
-; -----------------------------------------------------------------------------
-        .byte $AD, $19, $D0, $8D, $19, $D0, $30, $2C, $CE, $48, $03, $D0, $24, $D8, $A2, $06
-        .byte $20, $22, $1B, $AC, $5F, $E3, $BD, $58, $E3, $0A, $69, $00, $9D, $59, $E3, $CA
-        .byte $10, $F4, $20, $28, $1B, $98, $0A, $69, $00, $8D, $58, $E3, $A9, $07, $8D, $48
-        .byte $03, $4C, $7E, $EA, $AD, $12, $D0, $C9, $DC, $B0, $0D, $A9, $05, $8D, $21, $D0
-        .byte $A9, $DC, $8D, $12, $D0, $4C, $BC, $FE, $A9, $06, $8D, $21, $D0, $A9, $00, $8D
-        .byte $12, $D0, $4C, $BC, $FE
+; Game IRQ installed by $0E56. VIC interrupts alternate $D021 at lines
+; 0 and 220. Other interrupts roll the river glyph every seventh tick.
+; $23B9/$23BD patch the JMP at $0EAB to scan or skip the keyboard.
+game_irq_0E7A:
+        LDA VIC_VICIRQ
+        STA VIC_VICIRQ
+        BMI L0EAE
+        DEC $0348               ; IRQ_COUNT (IRQ timer)
+        BNE L0EAB
+        CLD
+        LDX #$06
+        JSR sub_1B22
+        LDY $E35F
 
-; -----------------------------------------------------------------------------
-; sub_0ECF - Fire Button (No Direction) Action Handler
-; -----------------------------------------------------------------------------
-; Called when fire button pressed without direction (joystick = $10).
-;
-; First checks terrain index 4 (Sumpf/Swamp, char $6D):
-;   - If cursor on $6D: immediately end turn/phase (purpose unclear -
-;     possibly "skip turn" mechanism or UI element in status area?)
-;
-; Otherwise dispatches based on current game phase:
-;   - Phase 0 (Bewegungsphase): Unit selection/movement (sub_12B1)
-;   - Phase 1 (Angriffsphase): Combat initiation (sub_12EE)
-;   - Phase 2 (Torphase): Territory check, then L0F06 (see $0F06-$0FAB_torphase.asm)
-; -----------------------------------------------------------------------------
+L0E90:
+        LDA $E358,X
+        ASL A
+        ADC #$00
+        STA $E359,X
+        DEX
+        BPL L0E90
+        JSR sub_1B28
+        TYA
+        ASL A
+        ADC #$00
+        STA $E358
+        LDA #$07
+        STA $0348               ; IRQ_COUNT (IRQ timer)
+
+L0EAB:
+        JMP KERNAL_IRQ_EXIT
+
+L0EAE:
+        LDA VIC_RASTER
+        CMP #$DC
+        BCS L0EC2
+        LDA #$05
+        STA VIC_BGCOL0
+        LDA #$DC
+        STA VIC_RASTER
+        JMP KERNAL_RESTORE_RTI
+
+L0EC2:
+        LDA #$06
+        STA VIC_BGCOL0
+        LDA #$00
+        STA VIC_RASTER
+        JMP KERNAL_RESTORE_RTI
+
+; Fire on an uncovered ENDE corner ($6D, index 4) advances any phase.
+; Otherwise use the current phase and player to dispatch the action.
 sub_0ECF:
         JSR sub_1F1C            ; Get terrain/unit index at cursor
-        CMP #$04                ; Index 4 = Ende (End Marker, char $6D)?
+        CMP #$04                ; Index 4 = Ende (End phase, char $6D)?
         BNE L0ED9               ; No, continue to phase dispatch
-        JMP loc_1EA8            ; Yes, end turn/phase
+        JMP end_phase_1EA8      ; Yes, end turn/phase
 
 ; -----------------------------------------------------------------------------
 ; L0ED9 - Phase 2 (Torphase) Territory Validation
 ; -----------------------------------------------------------------------------
 ; Validates player is in their own territory before allowing fortification.
-; Territory boundary: X = $3C (60)
-;   - Eldoin (Player 0): Can build on X < 60 (western half)
-;   - Dailor (Player 1): Can build on X >= 60 (eastern half)
+; Territory boundary: cursor X = $3C (map X = 59)
+;   - Eldoin (Player 0): Can build on X < 60 (west)
+;   - Dailor (Player 1): Can build on X >= 60 (east)
 ; If valid, jumps to L0F06 (see $0F06-$0FAB_torphase.asm for build logic).
 ; -----------------------------------------------------------------------------
 L0ED9:

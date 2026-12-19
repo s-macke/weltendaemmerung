@@ -1,7 +1,7 @@
 // Fortification system for Weltendaemmerung (Torphase)
-// Handles gate building and wall construction
+// Handles opening and closing gates
 
-import { TerrainType, Coord, Player } from '../types';
+import { TerrainType, Coord, Player, Phase } from '../types';
 import { GameState, GateState } from './GameState';
 import {
   GATE_POSITIONS,
@@ -22,6 +22,8 @@ export function canPerformTorphase(
   pos: Coord,
   player: Player
 ): boolean {
+  if (state.winner !== null || state.phase !== Phase.Fortification || player !== state.currentPlayer) return false;
+
   // Find gate at position
   const gate = findGateAt(pos);
   if (!gate) {
@@ -46,7 +48,7 @@ export function canPerformTorphase(
  *
  * Logic:
  * - If current terrain is Gate:
- *   - Eldoin converts Gate → Wall
+ *   - Eldoin converts Gate → Pavement
  *   - Dailor converts Gate → Meadow
  * - If current terrain is not Gate (Meadow, Pavement, etc.):
  *   - Either player places a new Gate
@@ -123,14 +125,14 @@ export function getGateDescription(
 }
 
 /**
- * Check if a position is in Eldoin's territory (X < 60).
+ * Check if a position is in Eldoin's territory (X < 59).
  */
 export function isEldoinTerritory(x: number): boolean {
   return x < TERRITORY_BOUNDARY_X;
 }
 
 /**
- * Check if a position is in Dailor's territory (X >= 60).
+ * Check if a position is in Dailor's territory (X >= 59).
  */
 export function isDailorTerritory(x: number): boolean {
   return x >= TERRITORY_BOUNDARY_X;

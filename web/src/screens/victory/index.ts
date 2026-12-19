@@ -6,23 +6,8 @@ import template from './template.html?raw';
 import { Player } from '../../types';
 import { showScreen, hideScreen } from '../index';
 
-// Victory condition messages
-const VICTORY_MESSAGES = {
-  turnLimit: {
-    [Player.Eldoin]: '"The western lands are saved! Eldoin held the line for 15 turns!"',
-    [Player.Dailor]: '"The invasion has succeeded! Dailor conquers all!"',
-  },
-  commanderDestroyed: {
-    [Player.Eldoin]: '"Impossible! The Commander has fallen, but Eldoin fights on!"',
-    [Player.Dailor]: '"The Commander has fallen! Dailor claims victory!"',
-  },
-  annihilation: {
-    [Player.Eldoin]: '"Total victory! Eldoin has crushed all opposition!"',
-    [Player.Dailor]: '"The defenders are no more! Dailor reigns supreme!"',
-  },
-};
-
-export type VictoryCondition = 'turnLimit' | 'commanderDestroyed' | 'annihilation';
+import { VICTORY_MESSAGES, type VictoryCondition } from '../../game/VictoryChecker';
+export type { VictoryCondition } from '../../game/VictoryChecker';
 
 export class VictoryScreen {
   private container: HTMLElement | null = null;
@@ -55,7 +40,8 @@ export class VictoryScreen {
     // Keyboard support (Enter to play again)
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && this.isVisible()) {
-        this.handlePlayAgain();
+        e.preventDefault();
+        if (!e.repeat) this.handlePlayAgain();
       }
     });
 
@@ -66,7 +52,8 @@ export class VictoryScreen {
    * Check if victory screen is currently visible
    */
   isVisible(): boolean {
-    return this.container ? !this.container.classList.contains('hidden') : false;
+    return !!this.container && !this.container.classList.contains('hidden') &&
+      !this.container.classList.contains('animate-fade-out');
   }
 
   /**
@@ -79,7 +66,7 @@ export class VictoryScreen {
   /**
    * Show the victory screen with winner info
    */
-  show(winner: Player, condition: VictoryCondition = 'turnLimit'): void {
+  show(winner: Player, condition: VictoryCondition): void {
     const winnerName = winner === Player.Eldoin ? 'ELDOIN' : 'DAILOR';
     const winnerClass = winner === Player.Eldoin ? 'eldoin' : 'dailor';
 
@@ -91,7 +78,7 @@ export class VictoryScreen {
 
     // Update victory message
     if (this.victoryMessageEl) {
-      this.victoryMessageEl.textContent = VICTORY_MESSAGES[condition][winner];
+      this.victoryMessageEl.textContent = VICTORY_MESSAGES[condition];
     }
 
     // Update container border color based on winner

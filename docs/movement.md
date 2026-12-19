@@ -1,70 +1,49 @@
-# Weltendaemmerung Movement System
+# Movement
 
-This document describes the movement phase mechanics, terrain costs, and related algorithms.
+During **Bewegungsphase** (`$034A = 0`), fire on a friendly unit to toggle movement selection. Use the joystick to move it one cell at a time. The unit stays on the map when deselected. A free cursor can move and scroll during all three phases, including while choosing an attack target. Only a selected unit in phase 0 can change its position.
 
-## Overview
+## Movement points system
 
-Movement Phase (Bewegungsphase) is Phase 0 of each round. During this phase, units can move using their full movement point allocation. Movement is controlled by joystick input and validated against terrain and unit position.
+The [six-byte record](units.md#unit-data-structure) stores current B at offset 3 and maximum B at offset 4. Both start with the packed BCD value at `$1037 + type`. A value of `$10` means ten points.
 
-**Phase Behavior:**
+**The game checks the destination for entry, then charges for leaving the source.** A unit with any points left can take a legal last step even if it cannot pay the full cost. For normal point totals this is equivalent to `remaining = max(0, B - cost(source, type))`.
 
-| Phase | Name                      | Movement         |
-|-------|---------------------------|------------------|
-| 0     | Bewegungsphase (Movement) | Full B value     |
-| 1     | Angriffsphase (Attack)    | Disabled         |
-| 2     | Torphase (Fortification)  | Disabled         |
+In VICE a Schwertträger with ten points went from meadow to forest with **9** left, back to meadow with **7**, then onto a river with **6**. With B set to one on the river, it reached pavement with **0** left. A further movement attempt at zero cancels selection (`$09C2 → $12B6`).
 
-## Movement Points System
+## Terrain movement costs
 
-### Unit Record Structure
+### Destination rules
 
-*See [units.md](units.md#unit-data-structure) for the 6-byte unit record format at `$5FA0`.*
+`$0B10` reads the candidate map cell. Carry clear permits entry, carry set blocks it. A unit glyph (`$74` or higher) blocks every unit, including a flier.
 
-### BCD Encoding
+| Unit | May enter, provided the cell is vacant |
+|------|----------------------------------------|
+| Adler (2), Blutsauger (9) | All on-map terrain including walls, closed gates and mountains |
+| Kriegsschiff (4) | River (`$6B`) only |
+| All other types, including Lindwurm (12) | Meadows (`$69–$6A`), river (`$6B`), forest (`$6C`), ENDE (`$6D`), swamp (`$6E`) and pavement (`$71`) |
 
-All movement point values use **Binary Coded Decimal (BCD)** encoding. The 6502 decimal mode (`SED`/`CLD`) is used for arithmetic operations.
+Closed gates (`$6F`), mountains (`$70`), fortress masonry (`$61–$68`) and both wall variants (`$72–$73`) block ordinary ground units. An uncovered `ENDE` corner is a valid destination for those units. Firing there while it is uncovered advances the [phase](program_flow.md#phase-sequence).
 
-### Unit Movement Values
+### Unit-specific cost tables
 
-*See [units.md](units.md#unit-statistics) for complete movement (B) values per unit type.*
+`$0B82` selects these tables from the **old** terrain in offset 5. All other source codes cost one point. The two zeros for ships are unreachable in normal play.
 
-## Terrain Movement Costs
+**River** uses the table at `$0BC3` for terrain `$6B`.
 
-### Base Terrain Costs
-
-Most terrain costs **1 movement point** per tile. Some terrain types have unit-specific variable costs, while others **block movement entirely** for non-flying units:
-
-| Char  | German   | English   | Cost                      |
-|-------|----------|-----------|---------------------------|
-| $69   | Wiese    | Meadow    | 1                         |
-| $6A   | Wiese    | Meadow    | 1 (variant 2)             |
-| $6B   | Fluss    | River     | Variable (see unit table) |
-| $6C   | Wald     | Forest    | Variable (see unit table) |
-| $6D   | Ende     | End-marker| 1                         |
-| $6E   | Sumpf    | Swamp     | Variable (see unit table) |
-| $6F   | Tor      | Gate      | **BLOCKED** (flying: 1)   |
-| $70   | Gebirge  | Mountains | **BLOCKED** (flying: 1)   |
-| $71   | Pflaster | Pavement  | 1                         |
-| $72   | Mauer    | Wall      | **BLOCKED**               |
-| $73   | Mauer    | Wall      | **BLOCKED**               |
-
-### Unit-Specific Cost Tables
-
-Three terrain types have per-unit cost tables stored at fixed addresses:
-
-**River Costs ($0BC3) - terrain $6B:**
 ```
 Index: 0  1  2  3  4  5  6  7  8  9  10 11 12 13 14 15
 Cost:  4  4  1  4  1  4  4  2  4  1  2  2  4  4  5  2
 ```
 
-**Forest Costs ($0BD3) - terrain $6C:**
+**Forest** uses the table at `$0BD3` for terrain `$6C`.
+
 ```
 Index: 0  1  2  3  4  5  6  7  8  9  10 11 12 13 14 15
 Cost:  2  2  1  3  0  4  2  2  4  1  2  2  1  3  7  2
 ```
 
-**Swamp Costs ($0BE3) - terrain $6E:**
+**Swamp** uses the table at `$0BE3` for terrain `$6E`.
+
 ```
 Index: 0  1  2  3  4  5  6  7  8  9  10 11 12 13 14 15
 Cost:  3  3  1  3  0  4  3  3  4  1  3  3  1  4  7  4
@@ -91,235 +70,49 @@ Cost:  3  3  1  3  0  4  3  3  4  1  3  3  1  4  7  4
 | Wagon Drivers | 14    | 5       | 7      | 7     |
 | Wolf Riders   | 15    | 2       | 2      | 4     |
 
-**Notable Movement Abilities:**
-- **Eagle & Bloodsucker**: Flying units - can traverse ALL terrain including Mountains ($70) and Gates ($6F) at cost 1. Only blocked by other units (collision). They bypass all terrain restriction checks in `sub_0B10`.
-- **Warship**: Water-only unit - can ONLY move on river terrain ($6B). Cannot enter forest, swamp, mountains, or land. The "0" values in cost tables are unused placeholders.
-- **Wagon Drivers**: High forest/swamp cost (7) - slow through difficult terrain.
-- **All other units**: Blocked entirely by Mountains, Gates, and Walls - these are impassable terrain, not just high-cost.
+A Lindwurm is especially cheap to move out of forest and swamp. It pays four to leave a river. See [unit statistics](units.md#unit-statistics) for maximum B.
 
-## Movement Validation
-
-### Phase Check (sub_0A70)
-
-Before any movement, the current phase is checked:
-
-```assembly
-sub_0A70:
-    LDA $034A           ; GAME_STATE (phase)
-    CMP #$01            ; Angriffsphase?
-    BEQ skip            ; Z=1: skip full movement
-    CMP #$02            ; Torphase?
-    BEQ skip            ; Z=1: skip full movement
-    ; Phase 0: check sprite color for movement state
-    LDA VIC_SP0COL
-    CMP #$F1
-skip:
-    RTS
-```
-
-### Terrain Validation (sub_0B10)
-
-Validates destination tile for unit movement:
-
-1. **Flying Unit Check**: Eagles ($0D) and Bloodsuckers ($14) bypass all terrain restrictions - they jump directly to collision check only
-2. **Blocked Terrain**: Gates ($6F), Mountains ($70), and Walls ($72-$73) block all non-flying units
-3. **Terrain Range**: Valid terrain codes $69-$73
-4. **Unit Collision**: Codes >= $74 indicate another unit present - blocks ALL units including flying
-5. **Special Units**: Commanders, Cavalry, and Wagon Drivers have direct movement (no extra update routines)
-
-**Return Values:**
-- Carry Clear (CLC): Movement allowed
-- Carry Set (SEC): Movement blocked
-
-### Movement Flags
-
-`$0353 (MOVE_FLAG)` tracks movement state:
-- 0: Normal movement
-- 1: Movement blocked/special handling
-
-## Movement Directions
-
-Movement is **strictly orthogonal** (4 directions only). Diagonal movement is not supported.
-
-### Joystick Bit Mapping
-
-| Bit | Direction |
-|-----|-----------|
-| 0   | Up        |
-| 1   | Down      |
-| 2   | Left      |
-| 3   | Right     |
-| 4   | Fire      |
-
-### Direction Priority
-
-When multiple directions are pressed simultaneously, only one is processed per frame. The priority order is:
-
-**Up > Down > Left > Right**
-
-The input dispatcher at `$08BC` uses sequential `ROR` instructions to test each direction bit. Once a direction is successfully processed, the code exits without checking remaining directions:
-
-```assembly
-L08BC:
-    ROR A                   ; Bit 0 (Up) -> Carry
-    BCS L08ED               ; If Up pressed, jump to up handler
-    ROR A                   ; Bit 1 (Down) -> Carry
-    BCS L0911               ; If Down pressed, jump to down handler
-    ROR A                   ; Bit 2 (Left) -> Carry
-    BCS L092E               ; If Left pressed, jump to left handler
-    ROR A                   ; Bit 3 (Right) -> Carry
-    BCS L08E5               ; If Right pressed, jump to right handler
-```
-
-### Direction Handlers
-
-| Address | Subroutine | Direction | Screen Boundary | Scroll Routine |
-|---------|------------|-----------|-----------------|----------------|
-| $0AA3   | sub_0AA3   | Left      | X=$1E           | sub_1BBE       |
-| $0ABB   | sub_0ABB   | Right     | X=$147          | sub_1BCC       |
-| $0AD5   | sub_0AD5   | Up        | Y=$38           | sub_1BDC       |
-| $0AEB   | sub_0AEB   | Down      | Y=$C8           | sub_1BF0       |
-
-## Movement Algorithm
-
-### Input Flow
+## Movement algorithm
 
 ```mermaid
 flowchart TD
-    A[Joystick Direction Input] --> B[Direction Handler<br>sub_0AA3/0ABB/0AD5/0AEB]
-    B --> C{Phase Check<br>sub_0A70<br>Is movement allowed?}
-    C -->|Z=1 skip| D[Return]
-    C -->|Z=0 continue| E{Terrain Validation<br>sub_0B10<br>Check destination}
-    E -->|Carry=1 blocked| F[Return]
-    E -->|Carry=0 allowed| G[Deduct Points<br>L0B01<br>Calculate cost<br>Update B_current]
-    G --> H[Return]
+    A[Direction input] --> B{Moving a selected unit?}
+    B -->|No| C[Move cursor or scroll]
+    B -->|Yes| D{Points left?}
+    D -->|No| E[Drop selection]
+    D -->|Yes| F[Restore terrain at source]
+    F --> G{Destination allowed?}
+    G -->|No| H[Put unit back at source]
+    G -->|Yes| I[Deduct source cost and clamp to zero]
+    I --> J[Update position and save destination terrain]
+    J --> K{Dailor at x = 0?}
+    K -->|Yes| L[Dailor wins]
+    K -->|No| M[Refresh status]
 ```
 
-### Cost Calculation (sub_0B82)
+1. `$09B4` calls `$0A70` to check phase and cursor color. `$09C5` saves the record pointer in `$0350–$0351` and the **unit glyph** in `$0352`. It restores the latest terrain from field 5 to both screen and map.
+2. The selected-unit handlers validate the destination before moving the sprite. `$0B01` calls `$0B82` in decimal mode. The code temporarily leaves decimal mode to convert the action index to a type, then subtracts the table cost in BCD. `$0BB4–$0BC2` clamps results at or above `$20` to zero. This catches underflow because the largest valid B is `$15`.
+3. `$09F2` writes the glyph back to screen and map, saves zero-based X and Y in the record and stores the destination's terrain in offset 5. If blocked, it puts the glyph back on the same cell. The sound path depends on the type and `$0353`. For example, commanders call `$209C` via `$0B78` on legal entry.
+4. `$08D0` calls `$23C3` after movement. A Dailor unit at map `x=0` [wins immediately](victory_conditions.md), even on its last point.
 
-```assembly
-sub_0B82:
-    PHA                 ; Save movement points
-    LDY #$05
-    LDA ($F9),Y         ; Load terrain under unit
-    TAY
-    LDA $034F           ; Load ACTION_UNIT
-    CLD
-    SEC
-    SBC #$0B            ; Convert to unit index
-    SED
-    TAX                 ; X = unit type index
-    TYA                 ; A = terrain type
-    LDY #$03
-    CMP #$6B            ; River (Fluss)?
-    BEQ use_river_table
-    CMP #$6C            ; Forest (Wald)?
-    BEQ use_forest_table
-    CMP #$6E            ; Swamp (Sumpf)?
-    BEQ use_swamp_table
-    ; Default: cost = 1
-    PLA
-    SEC
-    SBC #$01
-    RTS
-```
+## Joystick and scrolling
 
-### Point Deduction (L0B01)
+`$088D` selects port 1 for Eldoin and port 2 for Dailor. The program inverts the five active-low bits. Fire alone triggers the action handler on a new press. Fire together with a direction reduces the repeat delay.
 
-```assembly
-L0B01:
-    JSR sub_1FF6        ; Get unit record pointer
-    LDY #$03
-    LDA ($F9),Y         ; Load B_current
-    SED                 ; Enable decimal mode
-    JSR sub_0B82        ; Subtract terrain cost
-    STA ($F9),Y         ; Store new B_current
-    CLD                 ; Disable decimal mode
-    RTS
-```
+| Bit | Meaning | Direction handler | Unit validation | Scroll routine |
+|----:|---------|-------------------|-----------------|----------------|
+| 0 | Up | `$08ED` | `$0AD5` | `$1BDC` |
+| 1 | Down | `$0911` | `$0AEB` | `$1BF0` |
+| 2 | Left | `$092E` | `$0AA3` | `$1BBE` |
+| 3 | Right | `$096F` | `$0ABB` | `$1BCC` |
+| 4 | Fire | `$08AA` | — | — |
 
-## Movement Reset Mechanics
+The loop tests up, down, left, then right. When moving a unit it stops after the first direction, so a unit moves orthogonally. A free cursor can continue to a second direction on the same poll. At an edge of the 38 × 19 viewport, the scroll routines bound the offsets to X = 0–42 and Y = 0–21.
 
-### End of Round (sub_20C0)
+The horizontal validators explicitly reject columns outside 0–79. The vertical validators compute a neighboring row before the scroll routine checks the limit. The web port bounds both axes before looking up terrain.
 
-Called at State 6 (Dailor finishes Torphase):
+## Movement reset mechanics
 
-```assembly
-sub_20C0:
-    JSR sub_15C2        ; Init pointer ($F9 = $5FA0)
-loop:
-    LDY #$04
-    LDA ($F9),Y         ; Load B_max
-    BEQ done            ; Zero = end of list
-    DEY
-    STA ($F9),Y         ; Copy to B_current
-    JSR sub_20B7        ; Next unit (+6 bytes)
-    JMP loop
-done:
-    RTS
-```
+Ending Dailor's movement and ending Eldoin's attack each call `$20D3`. It writes one to field 3 for all records. During the attack phase this byte means **attacks remaining**. `$1445` clears the attacker's byte on a successful attack. After Dailor's gate phase `$20C0` copies field 4 back into field 3, ready for the next round. See [phase sequence](program_flow.md#phase-sequence) and the [original loop limit](save_format.md#why-there-is-no-reliable-terminator).
 
-### Attack Phase Setup (sub_20D3)
-
-Called at States 2/3 (entering Angriffsphase):
-
-```assembly
-sub_20D3:
-    JSR sub_15C2        ; Init pointer
-loop:
-    LDY #$04
-    LDA ($F9),Y         ; Check B_max
-    BEQ done            ; Zero = end of list
-    LDA #$01            ; Set B_current to 1
-    DEY
-    STA ($F9),Y         ; Store to B_current
-    JSR sub_20B7        ; Next unit
-    JMP loop
-```
-
-**Note:** During the attack phase, `B_current` is repurposed as an "attacks remaining" counter:
-- Set to 1 here (each unit can attack once)
-- Checked by `sub_12EE` before allowing an attack
-- Set to 0 by `sub_1445` after a unit attacks
-
-Unit movement is disabled during attack phase by `sub_0A70`, which returns Z=1 causing all movement routines to exit early.
-
-## Key Memory Addresses
-
-### Variables
-
-| Address | Name | Description |
-|---------|------|-------------|
-| $0347 | CURRENT_PLAYER | Active player (0=Eldoin, 1=Dailor) |
-| $034A | GAME_STATE | Current phase (0, 1, 2) |
-| $034B | CURSOR_MAP_X | Cursor X position |
-| $034C | CURSOR_MAP_Y | Cursor Y position |
-| $034F | ACTION_UNIT | Unit type at cursor |
-| $0353 | MOVE_FLAG | Movement validation flag |
-| $F9-$FA | TEMP_PTR2 | Unit record pointer |
-| $5FA0+ | STATE_UNIT_DATA | Unit records (6 bytes each) |
-
-### Cost Tables
-
-| Address | Terrain | Description |
-|---------|---------|-------------|
-| $0BC3 | River ($6B) | 16-byte unit cost table |
-| $0BD3 | Forest ($6C) | 16-byte unit cost table |
-| $0BE3 | Swamp ($6E) | 16-byte unit cost table |
-
-### Routines
-
-| Address | Name     | Purpose                              |
-|---------|----------|--------------------------------------|
-| $0A70   | sub_0A70 | Check if movement allowed in phase   |
-| $0AA3   | sub_0AA3 | Move cursor left                     |
-| $0ABB   | sub_0ABB | Move cursor right                    |
-| $0AD5   | sub_0AD5 | Move cursor up                       |
-| $0AEB   | sub_0AEB | Move cursor down                     |
-| $0B01   | L0B01    | Deduct movement points               |
-| $0B10   | sub_0B10 | Validate terrain at destination      |
-| $0B82   | sub_0B82 | Calculate terrain cost               |
-| $1FF6   | sub_1FF6 | Find unit record at cursor           |
-| $20B7   | sub_20B7 | Advance unit pointer by 6            |
-| $20C0   | sub_20C0 | Reset movement points (end of round) |
-| $20D3   | sub_20D3 | Restrict to 1 point (attack phase)   |
+The [web pathfinder](../web/src/game/MovementSystem.ts) applies the same entry test and source cost to each orthogonal step. Its reachability search stops at zero points. The port tracks the attack allowance separately.

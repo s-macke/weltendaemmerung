@@ -1,173 +1,33 @@
-# Victory Conditions
+# Victory conditions
 
-This document describes how the game determines the winner in Weltendaemmerung.
+There are **four** ways to win. The first condition reached ends the game immediately. The [April 1987 instructions](https://stcarchiv.de/happy-computer/1987/04/weltendaemmerung) describe the two objectives for each side. All four were reproduced using the archived PRG in VICE.
 
-## Overview
+| Winner | Condition | C64 check | Value in `$034F` at `$1456` |
+|--------|-----------|-----------|---------------------------|
+| Dailor | Any surviving Dailor unit reaches the westernmost map column | `$23C3` | `$11` |
+| Dailor | Eldoin's Feldherr dies | `$1429` | `$11` |
+| Eldoin | The last Dailor unit dies | `$1435` | `$01` |
+| Eldoin | Dailor finishes its 15th gate phase with the game still running | `$22A7` | `$15` |
 
-The game has three distinct victory conditions:
+## Western edge
 
-| Condition            | Winner  | Trigger                                        |
-|----------------------|---------|------------------------------------------------|
-| Turn Limit           | Eldoin | Turn counter reaches 15                        |
-| Feldherr Destroyed   | Dailor  | Eldoin's Feldherr (ACTION_UNIT $11) destroyed |
-| Army Annihilation    | Eldoin | All Dailor units are destroyed                 |
+After updating the unit, [`$08D0`](../disassembly/$0885-$0A6F_main_loop_input.asm) calls [`check_west_edge_23C3`](../disassembly/$2307-$23D7_file_io.asm). It tests `$034B = 1` (one-based cursor X) and `$034F >= $12` (Dailor unit). The routine sets `$034F = $11` and jumps to `$1456`. The commander can still be alive.
 
-## Detailed Victory Conditions
+The [web port](../web/src/game/VictoryChecker.ts) uses zero-based `x = 0`. It checks every step of a path, including a step that spends the last movement point. Scrolling the cursor to the edge does not move a unit. In VICE, moving a Dailor Axtmann from `(1,8)` to `(0,8)` ended the game with Dailor as winner.
 
-### 1. Turn Limit Victory (Eldoin Wins)
+## Combat victories
 
-**Trigger:** The turn counter reaches 15 (BCD format at `$4FFF`).
+The [destruction path](../disassembly/$12B1-$15CC_attack_turn.asm) restores the underlying terrain before testing the victim's action index. `$034F` still identifies the victim at that point.
 
-**Code Location:** `$227E-$2306_turn_victory.asm` (`sub_227E`)
+- **Feldherr.** Eldoin has one commander, type 6, glyph `$7A`, action `$11`, initially at zero-based `(19,12)`. Its death branches directly to `$1456`. Dailor's Feldherr is type 11, glyph `$7F`, action `$16`. Killing it removes one Dailor unit.
+- **Last Dailor unit.** Only Eldoin kills decrement `$4FF0`. This binary counter starts at `$9F` (159). On reaching zero, the program writes `$01` to `$034F` and jumps to `$1456`. Structure damage does not count as a casualty.
 
-```assembly
-sub_227E:
-        LDA $4FFF               ; Load current turn counter
-        SED                     ; Enable decimal mode (BCD arithmetic)
-        CLC
-        ADC #$01                ; Increment turn
-        STA $4FFF               ; Store new turn
-        CLD                     ; Disable decimal mode
-        ...
-        CMP #$15                ; Is it turn 15?
-        BNE L22B1               ; No, continue game
-        STA $034F               ; Store $15 for victory display
-        JMP loc_1456            ; Jump to victory routine
-```
+## Round limit
 
-**Explanation:**
-- Turn counter is stored at `$4FFF` in BCD format
-- Each complete round (after Dailor's Torphase) increments the counter
-- When the counter reaches `$15` (15 in BCD), the game ends
-- Since `$15 != $11`, the victory message displays "ELDOIN" as winner
-- This creates a defensive advantage for Eldoin - survive 15 turns to win
+The [round routine](../disassembly/$227E-$2306_turn_victory.asm) increments `$4FFF` in BCD after **both** players finish all three phases. It starts at `$00`. At `$14` there is still a full round to play. At `$15` it stores that value in `$034F` and jumps to `$1456`. A full game to the time limit takes **90** individual [phase advances](program_flow.md#phase-sequence).
 
-### 2. Feldherr Destruction Victory (Dailor Wins)
+## Victory display
 
-**Trigger:** Eldoin's Feldherr/Commander (ACTION_UNIT `$11`) is destroyed in combat.
+All paths enter `show_victory_1456`. It plays seven three-voice chords from `$1512–$153B`, disables raster interrupts and sprites, flashes the border and background and clears the screen. The text at `$153C–$1566` prints `SIEG` and the line naming the new rulers of Thainfal. At `$14E4` the routine chooses Dailor for `$11` and Eldoin for the other two values. Both Dailor victories therefore share the same C64 screen. The [screen reference](screen_display.md#victory-screen) gives the positions.
 
-**Code Location:** `$12B1-$15CC_combat_turn.asm` (lines 219-221)
-
-```assembly
-        LDA $034F               ; ACTION_UNIT (destroyed unit index)
-        CMP #$11                ; Is it the Feldherr?
-        BEQ loc_1456            ; Yes, game ends immediately
-```
-
-**Explanation:**
-- `$034F` (ACTION_UNIT) stores the index of the unit at the cursor position
-- Unit indices are calculated as: `screen_char - $69`
-- Eldoin's units have indices `$0B-$11` (types 0-6)
-- Index `$11` corresponds to Eldoin's unit type 6 (Feldherr/Commander)
-- When this specific unit is destroyed, Dailor wins immediately
-- The victory display shows "DAILOR" as winner (since `$034F == $11`)
-- There is only ONE Feldherr unit for Eldoin, placed at position (19, 12)
-
-**Important Note on Asymmetric Design:**
-- The game uses **different unit types per player** (see `docs/units.md`)
-- Eldoin controls unit types 0-6, with type 6 being the Feldherr (Commander)
-- Dailor controls unit types 7-15
-- The stat table comments in the disassembly have incorrect unit name mappings
-- Eldoin's Feldherr has stats: R=1, B=10, A=6, V=16
-
-### 3. Army Annihilation Victory (Eldoin Wins)
-
-**Trigger:** The enemy unit counter (`$4FF0`) reaches zero.
-
-**Code Location:** `$12B1-$15CC_combat_turn.asm` (lines 222-228)
-
-```assembly
-        LDA $0347               ; CURRENT_PLAYER (attacker)
-        BNE L1442               ; If Dailor attacking, skip
-        DEC $4FF0               ; Eldoin attack: decrement enemy count
-        BNE L1442               ; If not zero, continue
-        LDA #$01                ; All enemies destroyed
-        STA $034F               ; Set action unit for victory display
-        JMP loc_1456            ; Game ends, Eldoin wins
-```
-
-**Explanation:**
-- `$4FF0` (STATE_DAILOR_UNITS) is initialized to `$9F` (159 decimal) at game start
-- This counter tracks Dailor's remaining units
-- Only decremented when Eldoin destroys a Dailor unit
-- When it reaches zero, all Dailor units are eliminated
-- `$034F` is set to `$01`, which `!= $11`, so "ELDOIN" wins
-
-**Asymmetry Note:** The code only tracks Dailor's unit losses. Eldoin cannot win by destroying all enemy units through normal combat tracking - instead, Dailor wins by destroying the special `$11` unit.
-
-## Victory Display Routine
-
-The victory screen is displayed at `loc_1456` in `$12B1-$15CC_combat_turn.asm`.
-
-**Winner Determination:**
-```assembly
-        LDA $034F               ; Check ACTION_UNIT value
-        CMP #$11                ; Compare to special unit index
-        BNE L14F3               ; If not $11, Eldoin wins
-        LDX #$09                ; String offset for "DAILOR"
-        JSR sub_1E8B            ; Print winner name
-        JMP loc_14F8
-L14F3:
-        LDX #$00                ; String offset for "ELDOIN"
-        JSR sub_1E8B            ; Print winner name
-```
-
-**Victory Text:**
-The screen displays: `"SIEG   HERREN VON THAINFAL SIND NUN DIE [WINNER]"`
-
-Translation: "VICTORY   THE LORDS OF THAINFAL ARE NOW THE [WINNER]"
-
-## Unit Ownership and Indexing
-
-Understanding victory conditions requires understanding the unit index system:
-
-### Index to Unit Type Mapping
-
-| Index    | Owner  | Unit Type          | Tile Code  |
-|----------|--------|--------------------|------------|
-| $0B (11) | Eldoin | Schwerttraeger (0) | $74        |
-| $0C (12) | Eldoin | Bogenschuetzen (1) | $75        |
-| $0D (13) | Eldoin | Adler (2)          | $76        |
-| $0E (14) | Eldoin | Lanzentraeger (3)  | $77        |
-| $0F (15) | Eldoin | Kriegsschiff (4)   | $78        |
-| $10 (16) | Eldoin | Reiterei (5)       | $79        |
-| $11 (17) | Eldoin | Feldherr (6)       | $7A        |
-| $12+     | Dailor | Types 7-15         | $7B-$83    |
-
-### Ownership Check (sub_12D4)
-
-*See [units.md](units.md#ownership-check-sub_12d4) for the ownership check assembly code.*
-
-## Key Memory Addresses
-
-| Address | Name               | Description                              |
-|---------|--------------------|------------------------------------------|
-| `$0347` | CURRENT_PLAYER     | Active player (0=Eldoin, 1=Dailor)       |
-| `$034F` | ACTION_UNIT        | Unit/terrain index at cursor             |
-| `$4FF0` | STATE_DAILOR_UNITS | Initialized to $9F, decremented on kills |
-| `$4FFF` | STATE_TURN_COUNTER | BCD format, game ends at $15             |
-
-## Game Balance Analysis
-
-The victory conditions create an asymmetric game:
-
-**Eldoin's Advantages:**
-- Wins on turn limit (defensive play rewarded)
-- Wins by destroying all Dailor units
-
-**Dailor's Advantages:**
-- Can win immediately by destroying one specific unit ($11)
-- Larger starting army (164 vs 128 units per docs/units.md)
-
-**Strategic Implications:**
-- Eldoin should protect the Feldherr (Commander at position 19,12) at all costs
-- Dailor should prioritize finding and destroying Eldoin's Feldherr
-- Eldoin can play defensively if ahead on units near turn 15
-- Dailor needs an aggressive strategy to win before turn limit
-
-## File References
-
-- **Turn counter/victory check:** `disassembly/$227E-$2306_turn_victory.asm`
-- **Combat victory logic:** `disassembly/$12B1-$15CC_combat_turn.asm` (loc_1456)
-- **Unit counter init:** `disassembly/$080D-$0884_initialization.asm` (line 8)
-- **Victory display strings:** `disassembly/$1A3F-$1E8A_utilities_render.asm` (lines 505-533)
+The routine restores the normal IRQ vector at `$0314–$0315`, waits for a key, resets the stack pointer and jumps to `$080D`. The browser also reports which objective ended the game.

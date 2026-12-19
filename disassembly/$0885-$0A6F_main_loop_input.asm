@@ -6,14 +6,14 @@
 ; MAIN LOOP STRUCTURE
 ; -------------------
 ; The game uses a tight polling loop that:
-; 1. Waits for joystick input (with animation during idle)
+; 1. Polls the joystick and updates idle SID controls
 ; 2. Processes directional input to move cursor
 ; 3. Handles fire button for phase-specific actions
 ;
 ; JOYSTICK STATE MACHINE
 ; ----------------------
 ; The joystick is read from CIA1 port A ($DC00) or B ($DC01) based on player.
-; Bits are inverted and masked to get active-low signals:
+; The active-low port bits are inverted and masked. A set bit means pressed.
 ;   Bit 0: Up
 ;   Bit 1: Down
 ;   Bit 2: Left
@@ -21,9 +21,9 @@
 ;   Bit 4: Fire button
 ;
 ; State transitions:
-;   No input ($00)      -> Animate unit, continue polling
-;   Fire only ($10)     -> sub_0ECF handles phase action (attack/torphase/end turn)
-;   Direction + Fire    -> Process movement, then fire action
+;   No input ($00)      -> Update SID controls, continue polling
+;   Fire only ($10)     -> sub_0ECF handles phase action (selection, attack, gate or end phase)
+;   Direction + Fire    -> Move with shorter repeat delay
 ;   Direction only      -> Move cursor in that direction
 ;
 ; INPUT DEBOUNCING
@@ -48,20 +48,20 @@
 
 ; -----------------------------------------------------------------------------
 ; loc_0885: Main loop entry with delay
-; Calls KERNAL $EEB3 (scan keyboard) 50 times as delay/debounce
+; Calls KERNAL $EEB3 for a short delay, initially 50 iterations
 ; -----------------------------------------------------------------------------
 loc_0885:
         LDX #$32
 
 L0887:
-        JSR $EEB3
+        JSR KERNAL_DELAY_1MS
         DEX
         BNE L0887
 
 ; -----------------------------------------------------------------------------
 ; loc_088D: Main polling loop - read joystick and dispatch
-; Player 0 (Eldoin) uses joystick port 2 ($DC00)
-; Player 1 (Dailor) uses joystick port 1 ($DC01)
+; Player 0 (Eldoin) uses joystick port 1 ($DC01)
+; Player 1 (Dailor) uses joystick port 2 ($DC00)
 ; -----------------------------------------------------------------------------
 loc_088D:
         LDA $0347               ; CURRENT_PLAYER (active player)
@@ -74,7 +74,7 @@ loc_088D:
         STA $0354               ; JOY_STATE (joystick state)
         BNE L08AA               ; If any input, process it
         STA $034D               ; Clear previous joystick state
-        JSR sub_12C0            ; Animate current unit while idle
+        JSR sub_12C0            ; Clear the SID gate for the current unit sound
         JMP loc_088D            ; Continue polling
 
 ; -----------------------------------------------------------------------------
@@ -87,13 +87,14 @@ L08AA:
         CMP $034D               ; Same as previous state? (debounce)
         BEQ loc_0885            ; Yes, restart with delay
         STA $034D               ; Store new state
-        JSR sub_0ECF            ; Handle fire button (attack/torphase/end turn)
+        JSR sub_0ECF            ; Handle fire button (selection, attack, gate or end phase)
         JMP loc_0885            ; Restart with delay
 
 ; -----------------------------------------------------------------------------
 ; L08BC: Directional input (with or without fire)
 ; Dispatches to movement handlers by testing direction bits via ROR
-; After ROR: Carry = tested bit, continue testing remaining bits
+; Carry holds the tested bit after ROR. A selected unit stops after
+; one direction. The free cursor can process two directions per poll.
 ;   Bit 0 (Up)    -> L08ED (move cursor up)
 ;   Bit 1 (Down)  -> L0911 (move cursor down)
 ;   Bit 2 (Left)  -> L092E (move cursor left)
@@ -123,7 +124,7 @@ loc_08CA:
 ; -----------------------------------------------------------------------------
 loc_08CD:
         JSR sub_09F2
-        JSR sub_23C3
+        JSR check_west_edge_23C3 ; Dailor wins immediately at map X = 0
         JSR sub_1EE2
         LDA $0354               ; JOY_STATE (joystick state)
         AND #$10
@@ -286,20 +287,10 @@ L09AE:
         JMP loc_0985
 
 ; =============================================================================
-; sub_09B4: Check if Unit Can Move / Show Unit on Screen
-; =============================================================================
-; Called before processing directional input.
-; If unit found at cursor and has movement points > 0:
-;   - Saves unit's current tile to $0352
-;   - Displays unit on screen (replaces terrain with unit tile)
-;   - Updates map data
-; If unit has 0 movement points:
-;   - Jumps to loc_12B6 to flash cursor (no movement allowed)
-;
-; Returns:
-;   Z=1 if no unit or movement blocked
-;   Z=0 if unit ready to move
-; -----------------------------------------------------------------------------
+; A selected unit must have movement left. A zero balance drops selection.
+; For a moving unit, keep its glyph in $0352 and its record pointer in
+; $0350/51. Reveal the current record[5] on the screen and in the map.
+; A gate action may have changed that terrain while the unit stood there.
 sub_09B4:
         JSR sub_0A70
         BEQ L09F1
@@ -320,7 +311,7 @@ L09C5:
         JSR sub_1F1C
         JSR sub_1F77
         LDA ($D1),Y             ; SCREEN_PTR (screen line ptr lo)
-        STA $0352               ; STORED_CHAR (stored char)
+        STA $0352               ; MOVING_GLYPH (unit tile $74-$83)
         PLA
         PHA
         STA ($D1),Y             ; SCREEN_PTR (screen line ptr lo)
@@ -335,20 +326,9 @@ L09F1:
         RTS
 
 ; =============================================================================
-; sub_09F2: Restore Terrain / Update Unit Position After Movement
-; =============================================================================
-; Called after cursor movement completes.
-; - Restores the original terrain tile that was saved in $0352
-; - Updates the unit's position in memory (X-1, Y-1 coordinates)
-; - Plays terrain-specific sound effects based on destination tile
-;
-; TERRAIN SOUND EFFECTS:
-;   $76, $7D (Water/Sea)   -> Swoosh sound if not moving (sub_2013)
-;   $78 (Forest/Trees)     -> Rustling sound if moving (sub_1CE2)
-;   $79, $82, $83 (Gates)  -> Jump to movement handler (L0A81)
-;   $7A, $7F (Mountains)   -> Jump to mountain handler (L0A96)
-;   Other terrain          -> No special sound, update display
-; -----------------------------------------------------------------------------
+; Put the moving unit glyph on the destination and preserve the underlying
+; terrain in record[5]. Convert the one-based cursor into zero-based X,Y.
+; The sound dispatch uses the unit glyph, not the terrain.
 sub_09F2:
         JSR sub_0A70            ; Check phase allows movement
         BEQ L09F1               ; If not, return immediately
@@ -356,19 +336,19 @@ sub_09F2:
         JSR sub_1F77            ; Set up screen pointer
         LDA ($D1),Y             ; Get current screen character
         PHA                     ; Save it
-        LDA $0352               ; Get saved original terrain tile
-        STA ($D1),Y             ; Restore terrain on screen
-        PHA                     ; Save terrain for map update
-        JSR sub_1C01            ; Get terrain color
+        LDA $0352               ; MOVING_GLYPH (moving unit tile)
+        STA ($D1),Y             ; Draw the unit on screen
+        PHA                     ; Keep the unit glyph for the map
+        JSR sub_1C01            ; Get unit color
         STA ($F3),Y             ; Update color RAM
         LDX $034C               ; Get cursor map Y position
         JSR sub_0F82            ; Calculate map pointer
         PLA
-        STA ($B4),Y             ; Restore terrain in map data
+        STA ($B4),Y             ; Put the unit glyph in the map
         LDA $0350               ; Restore unit pointer from backup
-        STA $F9
-        LDA $0351
-        STA $FA
+        STA $F9                 ; TEMP_PTR2 (general ptr lo)
+        LDA $0351               ; STORED_PTR (F9/FA backup hi)
+        STA $FA                 ; TEMP_PTR2 (general ptr hi)
         ; Update unit's stored position (offset 0=X, offset 1=Y)
         LDY #$00
         LDX $034B               ; Get cursor map X
@@ -382,39 +362,39 @@ sub_09F2:
         STA ($F9),Y             ; Store new Y position in unit record
         LDY #$05
         PLA
-        STA ($F9),Y             ; Store display tile in unit record
-        ; Check terrain type for sound effects
-        LDA $0352               ; Get destination terrain
-        CMP #$76                ; Water?
+        STA ($F9),Y             ; Store new underlying terrain at offset 5
+        ; Dispatch movement effects by unit glyph
+        LDA $0352               ; MOVING_GLYPH
+        CMP #$76                ; Eagle?
         BEQ L0A5A
-        CMP #$7D                ; Sea?
+        CMP #$7D                ; Bloodsucker?
         BEQ L0A5A
-        CMP #$78                ; Forest?
+        CMP #$78                ; Warship?
         BEQ L0A65
-        CMP #$79                ; Gate type 1?
+        CMP #$79                ; Cavalry?
         BEQ L0A81
-        CMP #$83                ; Gate type 2?
+        CMP #$83                ; Wolf riders?
         BEQ L0A81
-        CMP #$7A                ; Mountain type 1?
+        CMP #$7A                ; Eldoin commander?
         BEQ L0A96
-        CMP #$7F                ; Mountain type 2?
+        CMP #$7F                ; Dailor commander?
         BEQ L0A96
-        CMP #$82                ; Fortification?
+        CMP #$82                ; Wagon drivers?
         BEQ L0A81
         JMP sub_1EE2            ; Default: update terrain info display
 
-; Water/Sea terrain - play swoosh if stationary
+; Flying units play the effect on a successful step
 L0A5A:
         LDA $0353               ; Check movement flag
-        BNE L0A62               ; If moving, skip sound
-        JSR sub_2013            ; Play water swoosh sound
+        BNE L0A62               ; If blocked, skip sound
+        JSR sub_2013            ; Play flight effect
 
 L0A62:
         JMP sub_1EE2            ; Update terrain info display
 
-; Forest terrain - play rustling if moving
+; Warship path. The validator starts the effect on a legal river step.
 L0A65:
         LDA $0353               ; Check movement flag
-        BEQ L0A62               ; If not moving, skip sound
-        JSR sub_1CE2            ; Play forest rustling sound
+        BEQ L0A62               ; If the step was allowed, keep the effect
+        JSR sub_1CE2            ; Reset SID control
         JMP sub_1EE2            ; Update terrain info display

@@ -13,6 +13,7 @@
   "devDependencies": {
     "@playwright/test": "^1.57",
     "@tailwindcss/postcss": "^4.1.18",
+    "@types/node": "^22.20.8",
     "autoprefixer": "^10.4",
     "postcss": "^8.4",
     "tailwindcss": "^4.1",

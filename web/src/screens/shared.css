@@ -218,6 +218,7 @@ canvas {
 }
 
 .animate-fade-out {
+  pointer-events: none;
   animation: fade-out 0.3s ease-out forwards;
 }
 

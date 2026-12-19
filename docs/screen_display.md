@@ -1,147 +1,69 @@
-# Screen Display
+# C64 screen display
 
-This document describes how the screen looks during each game phase.
+## Screen layout
 
-## Screen Layout
+The screen has 40 columns and 25 rows. All screen positions below are zero-based. The playable viewport shows **38 × 19** cells. Map units are character glyphs. The cursor is sprite 0.
 
-The C64 screen uses 40 columns x 25 rows of characters.
+| Rows | Columns | Contents |
+|------|---------|----------|
+| 0, 20 | 0–39 | Top and bottom frame |
+| 1–19 | 0, 39 | Side frame |
+| 1–19 | 1–38 | Visible section of the 80 × 40 map |
+| 21 | 0–39 | Space above status |
+| 22 | From 10 | Player and phase |
+| 23 | From 15 | Terrain or unit name |
+| 24 | From 10 | R, B, A and V for a unit, otherwise cleared |
 
-| Area    | Rows  | Content                              |
-|---------|-------|--------------------------------------|
-| Map     | 1-19  | Terrain tiles and unit sprites       |
-| Divider | 20    | Empty row                            |
-| Status  | 21-24 | Phase info, terrain name, unit stats |
+Screen RAM starts at `$C000`, visible color RAM at `$D800` and the cursor pointer at `$C3F8`. The [game IRQ](title_screen.md#gameplay-irq) switches the background between green (`$05`) and blue (`$06`) via `$D021`. The border register is `$D020`.
 
-**Memory Layout:**
-- Screen: $C000-$C3FF
-- Color RAM: $D800-$DBE7
-- Border: Blue ($06)
-- Background: Green ($05)
+### Coordinates
 
-## Status Area
+`$1C35` initializes sprite X to `$B6` and Y to `$98`, corresponding to screen column 20 and row 13. `$1F1C` uses the ninth X bit in `$D010` and computes the following values.
 
-**Row 22 - Phase Header:**
-Format: `[PLAYER] [PHASE]PHASE`
+```text
+column = (spriteX - $16) >> 3
+row    = (spriteY - $30) >> 3
+cursorX = column + SCROLL_X
+cursorY = row    + SCROLL_Y
+mapX = cursorX - 1
+mapY = cursorY - 1
+```
 
-Examples:
-- `ELDOIN BEWEGUNGSPHASE`
-- `DAILOR ANGRIFFSPHASE`
+Cursor X/Y at `$034B–$034C` run from 1–80 and 1–40. Scroll offsets at `$0340–$0341` run from 0–42 and 0–21 during play. With zero scroll the initial cursor is over the Eldoin commander at map `(19,12)`. The browser uses a wider **40 × 19** viewport and zero-based map positions.
 
-**Row 23-24 - Terrain Info:**
-Shows the terrain type at cursor position. *See [map.md](map.md#terrain-types) for complete terrain details and tile mappings.*
+## Status area
 
-**Row 24 Column 18 - Unit Stats:**
-When cursor is over a unit, displays:
-`R= XX B= XX A= XX V= XX`
+[`$1D0E`](../disassembly/$1A3F-$1E8A_utilities_render.asm) prints the player and phase, such as `ELDOIN BEWEGUNGSPHASE`. [`$1EE2`](../disassembly/$1E8B-$2012_display_terrain.asm) uses the action index and the table at `$1D39` for the name. An eligible gate location with a visible code other than `TOR` gets a `(TOR)` suffix, including when a unit covers it. `$1FAB` prints the stats for a unit.
 
-| Letter  | Meaning                | Source                   |
-|---------|------------------------|--------------------------|
-| R       | Reichweite (Range)     | Unit type constant       |
-| B       | Bewegung (Movement)    | Current points remaining |
-| A       | Angriff (Attack)       | Unit type constant       |
-| V       | Verteidigung (Defense) | Current defense value    |
+| Letter | Meaning | Source |
+|--------|---------|--------|
+| R | Reichweite, range | `$1027 + type` |
+| B | Movement points, then attacks remaining | Record field 3 |
+| A | Angriff, base attack | `$1047 + type` |
+| V | Verteidigung, current defense | Record field 2 |
 
-## Phase-Specific Display
+B is reset to one before each side attacks. It drops to zero on a valid attack and can still show that value during the gate phase. Maximum movement returns after Dailor's gate phase. During the [round menu](program_flow.md#round-boundary) the three status rows instead show the completed round and the two choices.
 
-### Movement Phase (Bewegungsphase)
+## Cursor and unit colors
 
-**Header:** `ELDOIN BEWEGUNGSPHASE` or `DAILOR BEWEGUNGSPHASE`
+The VIC-II color register `$D027` uses four bits. Its high bits read as ones. This explains the different constants used for writing a color and testing it. See the [VIC-II reference](https://github.com/martinpiper/C64Docs/blob/master/VIC/vic-ii.txt) and [color numbers](https://www.c64-wiki.com/wiki/Color).
 
-**Cursor:** White ($01)
+| Cursor | Low nibble | Readback | Meaning |
+|--------|------------|----------|---------|
+| White | `$01` | `$F1` | Free cursor |
+| Black | `$00` | `$F0` | Movement selection, toggled by `$12B6` |
+| Light red | `$0A` | `$FA` | Attacker selected, next fire resolves the target |
 
-**Features:**
-- Full movement points displayed in B= value
-- Map scrolling enabled via joystick
-- Unit selection with fire button
-- Movement points decrease as units move
+`$FA` is the readback of light red. The [attack sequence](attack.md#combat-flow) takes two fire presses in total. The free cursor can scroll in every phase. Units have separate foreground colors. `$1C01` gives Eldoin glyphs `$74–$7A` yellow (`$07`) and Dailor glyphs `$7B–$83` black (`$00`). See [terrain colors](map.md#color-mapping).
 
-### Attack Phase (Angriffsphase)
+## Victory screen
 
-**Header:** `ELDOIN ANGRIFFSPHASE` or `DAILOR ANGRIFFSPHASE`
+All [four victories](victory_conditions.md) use the same presentation. Following the fanfare, flash and screen clear, `$1456` and its continuation print the following text. Each position is a zero-based starting cell.
 
-**Cursor color indicates combat state:**
+| Row | Column | Text |
+|----:|-------:|------|
+| 9 | 16 | `SIEG` |
+| 11 | 3 | `HERREN VON THAINFAL SIND NUN DIE` |
+| 12 | 15 | `ELDOIN` or `DAILOR` |
 
-| Color       | Code  | Meaning                          |
-|-------------|-------|----------------------------------|
-| White       | $01   | Normal - no attack active        |
-| Light Green | $0A   | Attacker selected                |
-| Red         | $FA   | Target selected, ready to strike |
-
-**Features:**
-- Movement restricted to B=01 for all units
-- Map scrolling disabled
-- Combat flow: Select own unit (green) → Select enemy (red) → Execute
-- Selected units flash on screen
-
-### Torphase (Gate Phase)
-
-**Header:** `ELDOIN TORPHASE` or `DAILOR TORPHASE`
-
-**Cursor:** White ($01)
-
-**Features:**
-- No unit movement
-- Terrain changes immediately when gates placed/destroyed
-- Eldoin can only build on western half (X < 60)
-- Dailor can only build on eastern half (X >= 60)
-
-## Unit Colors
-
-| Faction | Character Range | Color |
-|---------|-----------------|-------|
-| Eldoin | $74-$7A | Yellow ($07) |
-| Dailor | $7B+ | Black ($00) |
-
-## Phase Transitions
-
-When a phase ends:
-1. Sound effect plays (triangle waveform)
-2. Cursor sprite updates
-3. New phase header displays
-4. If entering Attack Phase: All unit movement set to 1
-
-**Code Reference:** Phase display routine at `sub_1D0E` in `$1E8B-$2012_display_terrain.asm`
-
-## Victory Screen
-
-The victory screen appears when the game ends.
-
-### Victory Triggers
-
-| Condition                   | Winner |
-|-----------------------------|--------|
-| Turn 15 reached             | Eldoin |
-| Eldoin's Feldherr destroyed | Dailor |
-| All Dailor units destroyed  | Eldoin |
-
-### Visual Sequence
-
-1. **Screen flash** - White ($01) then black ($00)
-2. **Screen clear** - All content removed
-3. **Victory fanfare** - 7-note ascending melody on all 3 SID voices
-4. **Victory message displayed**
-
-### Victory Message
-
-**Row 15:** Winner name centered at column 12
-- `ELDOIN` or `DAILOR`
-
-**Row 16:** Victory text at column 9
-- `SIEG   HERREN VON THAINFAL SIND NUN DIE`
-- Translation: "VICTORY   THE LORDS OF THAINFAL ARE NOW THE"
-
-### Screen State
-
-| Element    | Value                  |
-|------------|------------------------|
-| Background | Black ($00)            |
-| Border     | Black ($00)            |
-| Text       | White (default CHROUT) |
-| Sprites    | Disabled               |
-
-### User Interaction
-
-- Screen remains until any key is pressed
-- After keypress, game restarts from initialization
-
-**Code Reference:** Victory display at `loc_1456` in `$12B1-$15CC_attack_turn.asm`
+A key press returns to the title via `$080D`.

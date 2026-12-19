@@ -65,6 +65,7 @@
 
 /* Phase indicator pills */
 .phase-indicator {
+  color: var(--c64-white);
   display: inline-flex;
   align-items: center;
   gap: 0.5em;
@@ -75,6 +76,7 @@
 }
 
 .phase-indicator.active {
+  color: var(--c64-yellow);
   border-color: var(--c64-yellow);
 }
 
@@ -166,7 +168,7 @@
 }
 
 #unit-stats {
-  color: var(--c64-light-blue);
+  color: var(--c64-light-gray);
   font-size: 0.85em;
 }
 

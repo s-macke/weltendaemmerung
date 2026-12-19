@@ -6,7 +6,7 @@
 ; This module handles the title screen display and menu system:
 ;   - sub_0BF3: Main title screen initialization
 ;     - Draws decorative border frame (characters $61-$68)
-;     - Fills interior with checkered terrain pattern
+;     - Fills interior with varied meadow pattern
 ;     - Displays title text and credits
 ;     - Waits for F1 (load game) or F3 (new game)
 ;   - title_text_data: PETSCII-encoded title text with color/position data
@@ -23,7 +23,7 @@
 ;   - VIC_EXTCOL ($D020): Border color = $06 (Blue)
 ;   - VIC_BGCOL0 ($D021): Background color = $00 (Black) - initial value
 ;
-; NOTE: During map display, a raster interrupt in $0E14-$0FAB_sound_sprites.asm
+; NOTE: During map display, a raster interrupt in $0E14-$0F05_sound_sprites.asm
 ; changes the background color to Green ($05) for the map area. This creates
 ; the green meadow background visible in gameplay.
 ;
@@ -36,7 +36,7 @@
 ;   $0B=Dark Gray, $0C=Gray, $0D=Light Green, $0E=Light Blue, $0F=Light Gray
 ; -----------------------------------------------------------------------------
 sub_0BF3:
-        JSR BASIC_CLRSCR        ; Clear screen
+        JSR KERNAL_CLEAR_SCREEN ; Clear screen
         LDA #$06                ; Blue
         STA VIC_EXTCOL          ; Set border color
         LDA #$00                ; Black
@@ -46,7 +46,7 @@ sub_0BF3:
 ; -----------------------------------------------------------------------------
 ; L0C02 - Draw Top and Bottom Border Lines
 ; -----------------------------------------------------------------------------
-; Fills row 0 with char $66 and row 24 ($C320) with char $65
+; Fills row 0 with char $66 and row 20 ($C320) with char $65
 ; Sets color to White ($01) for both rows
 ; Characters $65-$66 are horizontal border pieces from custom charset
 ; -----------------------------------------------------------------------------
@@ -54,10 +54,10 @@ L0C02:
         LDA #$66                ; Top border character
         STA $C000,X             ; Screen row 0
         LDA #$65                ; Bottom border character
-        STA $C320,X             ; Screen row 24
+        STA $C320,X             ; Screen row 20
         LDA #$01                ; White color
         STA COLOR_RAM,X         ; Color for row 0
-        STA $DB20,X             ; Color for row 24
+        STA $DB20,X             ; Color for row 20
         DEX
         BPL L0C02
 
@@ -72,8 +72,8 @@ L0C02:
         LDX #$13                ; 19 rows
 
 L0C19:
-        JSR $E9F0               ; KERNAL: Set cursor row (X = row number)
-        JSR $EA24               ; KERNAL: Calculate screen pointer -> ($D1)
+        JSR KERNAL_SCREEN_ROW   ; $E9F0
+        JSR KERNAL_COLOR_ROW    ; $EA24
         LDA #$68                ; Left border character
         LDY #$00                ; Column 0
         STA ($D1),Y             ; SCREEN_PTR (screen line ptr lo)
@@ -106,16 +106,16 @@ L0C19:
         STX $C347
 
 ; -----------------------------------------------------------------------------
-; L0C49 - Fill Interior with Checkered Terrain Pattern
+; L0C49 - Fill Interior with Varied Meadow Pattern
 ; -----------------------------------------------------------------------------
-; Fills 19 rows x 38 columns with alternating meadow tiles ($69/$6A)
+; Fills 19 rows x 38 columns with two meadow variants ($69/$6A)
 ; Creates visual texture for the title screen background
 ; -----------------------------------------------------------------------------
         LDX #$13                ; 19 rows
 
 L0C49:
-        JSR $E9F0               ; KERNAL: Set cursor row
-        JSR $EA24               ; KERNAL: Calculate screen pointer
+        JSR KERNAL_SCREEN_ROW   ; $E9F0
+        JSR KERNAL_COLOR_ROW    ; $EA24
         LDY #$26                ; Column counter (38 columns)
 
 ; -----------------------------------------------------------------------------
@@ -165,7 +165,7 @@ L0C6A:
         LDA #$F7
         JSR sub_20F1            ; Configure SID sustain/release
         LDA #$81
-        JSR sub_1CE4            ; Set SID voice control (triangle + gate)
+        JSR sub_1CE4            ; Set SID voice control (noise + gate)
 
 ; -----------------------------------------------------------------------------
 ; L0C92 - Title Text Display Loop
@@ -178,10 +178,10 @@ L0C6A:
 ;   Bytes 2+: Text characters until $5C (line terminator)
 ;
 ; Special codes:
-;   $5C = End of line / carriage return
+;   $5C = End of string. The helper at $0DA3 prints two carriage returns.
 ;   $5C $5C = End of all text data
-;   $97 = Reverse video on
-;   $A9 = Space in reverse video
+;   $97 = Dark gray PETSCII color
+;   $A9 = PETSCII graphic, displayed using the $69 meadow glyph
 ; -----------------------------------------------------------------------------
         LDY #$00
         STY $0344               ; Clear temp storage
@@ -194,7 +194,7 @@ L0C92:
         STA $D3                 ; CURSOR_COL - set cursor column
         TYA
         PHA
-        JSR $E56C               ; KERNAL: Move cursor to column
+        JSR KERNAL_SYNC_CURSOR  ; $E56C
         PLA
         TAY
 
@@ -226,7 +226,7 @@ L0CB0:
 ;   F1 ($85): Load saved game - calls sub_2364 (disk I/O)
 ;   F3 ($86): Start new game - continues to game initialization
 ;
-; Stores selection in MENU_SELECT ($035D) for later processing.
+; $035D receives $86 on F3 and $C4 after a successful F1 load.
 ; -----------------------------------------------------------------------------
 L0CBB:
         JSR GETIN               ; KERNAL: Read keyboard
@@ -245,7 +245,8 @@ loc_0CCF:
 ; =============================================================================
 ; title_text_data - PETSCII Encoded Title Screen Text ($0CD3)
 ; =============================================================================
-; Format: [color] [column] [text...] $5C (repeat) $5C $5C (end)
+; $0CD3-$0DA2 contains 208 bytes. Each record is [color] [column]
+; [text...] $5C. A second $5C terminates the entire stream.
 ;
 ; Decoded content:
 ;   Yellow, col 11: "DIRK MEIER SCHRIEB:"
@@ -258,8 +259,8 @@ loc_0CCF:
 ;   Purple, col 8:  "<F3> NEUES SPIEL STARTEN"
 ;
 ; Control codes used:
-;   $97 = RVS ON (reverse video)
-;   $A9 = Shifted space
+;   $97 = Dark gray PETSCII color
+;   $A9 = PETSCII graphic ($69 on screen)
 ;   $9E, $9A, $9C, $1E = Color codes embedded in text
 ;   $5C = Line terminator
 ; =============================================================================
@@ -292,7 +293,7 @@ sub_0DA3:
 ; sub_0DAB - Set Up Title Screen IRQ Handler
 ; -----------------------------------------------------------------------------
 ; Installs custom IRQ vector pointing to $0DC2 for title screen animation.
-; The handler at $0DC2 (in raw data below) creates visual effects during
+; The handler at $0DC2 creates visual effects during
 ; the title display by modifying SID frequencies based on timing.
 ; -----------------------------------------------------------------------------
 sub_0DAB:
@@ -309,20 +310,47 @@ sub_0DAB:
         RTS
 
 ; -----------------------------------------------------------------------------
-; IRQ Handler Code (raw bytes at $0DC2)
-; -----------------------------------------------------------------------------
-; This interrupt handler creates title screen sound/animation effects.
-; Disassembled:
-;   $0DC2: DEC $0346      ; Decrement counter
-;          BEQ +3         ; If zero, continue
-;          JMP $EA31      ; Otherwise, exit to KERNAL IRQ
-;          LDA #$02
-;          STA $0346      ; Reset counter
-;          ... (SID manipulation for sound effects)
-; -----------------------------------------------------------------------------
-        .byte $CE, $46, $03, $F0, $03, $4C, $31, $EA, $A9, $02, $8D, $46, $03, $AD, $01, $08  ; DEC $0346; BEQ +3; JMP $EA31...
-        .byte $EE, $D0, $0D, $29, $0F, $AA, $20, $22, $1B, $BD, $48, $E3, $A8, $20, $28, $1B  ; INC; AND #$0F; TAX; JSR...
-        .byte $AD, $42, $03, $E9, $01, $D0, $02, $A9, $FF, $9D, $48, $E3, $8C, $42, $03, $EE  ; LDA $0342; SBC #$01...
-        .byte $43, $03, $CE, $44, $03, $AD, $43, $03, $CD, $44, $03, $90, $03, $AD, $44, $03  ; ...frequency manipulation...
-        .byte $8D, $16, $D4, $4A, $6A, $6A, $8D, $01, $D4, $8D, $08, $D4, $8D, $0F, $D4, $4C  ; STA SID regs; JMP $EA31
-        .byte $31, $EA  ; JMP $EA31 (exit to KERNAL)
+; Title IRQ installed by $0DAB. On every second call the self-modified
+; read at $0DCF selects a byte of the two meadow glyphs in character RAM.
+; The handler also varies the SID filter and pitches. Both paths chain to
+; the normal KERNAL IRQ, which scans the keyboard for F1/F3.
+title_irq_0DC2:
+        DEC $0346               ; SCRATCH_VAR (IRQ counter or temporary data)
+        BEQ L0DCA
+        JMP KERNAL_IRQ
+
+L0DCA:
+        LDA #$02
+        STA $0346               ; SCRATCH_VAR (IRQ counter or temporary data)
+        LDA $0801
+        INC $0DD0               ; Low byte of LDA $0801, wrapping in page $08
+        AND #$0F
+        TAX
+        JSR sub_1B22
+        LDA $E348,X
+        TAY
+        JSR sub_1B28
+        LDA $0342               ; TEMP_CALC (temp calc lo)
+        SBC #$01
+        BNE L0DEB
+        LDA #$FF
+
+L0DEB:
+        STA $E348,X
+        STY $0342               ; TEMP_CALC (temp calc lo)
+        INC $0343               ; TEMP_CALC (temp calc hi)
+        DEC $0344               ; TEMP_STORE (temp storage lo)
+        LDA $0343               ; TEMP_CALC (temp calc hi)
+        CMP $0344               ; TEMP_STORE (temp storage lo)
+        BCC L0E02
+        LDA $0344               ; TEMP_STORE (temp storage lo)
+
+L0E02:
+        STA SID_FCUTH
+        LSR A
+        ROR A
+        ROR A
+        STA SID_V1FREQH
+        STA SID_V2FREQH
+        STA SID_V3FREQH
+        JMP KERNAL_IRQ

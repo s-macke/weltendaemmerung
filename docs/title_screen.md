@@ -1,228 +1,73 @@
-# Title Screen
+# C64 title screen and startup
 
-The title screen is displayed on game startup before the main gameplay begins. It shows the game title, credits, and menu options.
+The title credits **Dirk Meier**, names Markt und Technik and gives the year 1987. It offers F1 to load and F3 to start a new game. The [author's account in Happy Computer](https://stcarchiv.de/happy-computer/1987/04/weltendaemmerung-auf) uses the same spelling.
 
-## Display Layout
+## Startup sequence
 
-```
-+----------------------------------------+
-|                                        |
-|      DIRK "MEIER" SCHRIEB:             |
-|         WELTENDAEMMERUNG               |
-|                                        |
-|      (C) 1987 MARKT UND TECHNIK        |
-|                                        |
-|   EIN FANTASY-STRATEGIE-SPIEL          |
-|      FUER ZWEI FELDHERREN              |
-|                                        |
-|                                        |
-|      <F1> ALTES SPIEL LADEN            |
-|      <F3> NEUES SPIEL STARTEN          |
-|                                        |
-+----------------------------------------+
-```
+The addresses below are instruction addresses in the [initialization listing](../disassembly/$080D-$0884_initialization.asm).
 
-## Startup Sequence
+| Address | Operation |
+|---------|-----------|
+| `$080D` | Start at `SYS 2061` and write binary `$9F` (159) to `$4FF0` |
+| `$0816` | Clear SID `$D400–$D418`, workspace `$0340–$0371` and `$4FF2–$500A`, including the gate flags and round counter |
+| `$0825` | Call `$1B22` to disable interrupts and set the CPU port to `$31` |
+| `$0837` | Copy 32 pages, stopping when the destination page wraps from `$FF` to `$00` |
+| `$0846` | Call `$1B28` to set `$01 = $37` and enable interrupts |
+| `$0849` | Set initial vertical scroll to `$ED` and configure the VIC-II bank, screen and character base |
+| `$085D` | Call `$15CD` to load 38 custom glyphs |
+| `$0860` | Call `$0BF3` to show the title and wait for F1 or F3 |
+| `$0863` | Call `$0E56` to install the gameplay IRQ |
+| `$0866` | Check `$035D` for the successful-load value `$C4` |
+| `$086D, $0870` | On a new game call `$1721` for the map and `$0FAC` for the units |
+| `$0873` | Begin the transition into play |
 
-The title screen initialization occurs in `$080D-$0884_initialization.asm`:
+With `$01 = $31` the first 4 KiB copy character ROM at `$D000–$DFFF` into RAM at `$E000–$EFFF`. As both pointers advance, the next 4 KiB copy that RAM image into `$F000–$FFFF`. The transfer totals **8,192 bytes**. `$DD00 = $94` selects VIC bank `$C000–$FFFF` and `$D018 = $08` places the screen at `$C000` and character base at `$E000`. `$0288 = $C0` sets the screen page for the KERNAL.
 
-| Step  | Address  | Subroutine  | Description                                                     |
-|-------|----------|-------------|-----------------------------------------------------------------|
-| 1     | $0816    | -           | Clear SID registers, zero page vars ($0340-$0359), state memory |
-| 2     | $0819    | sub_1B22    | Bank out ROMs (access RAM at $D000-$FFFF)                       |
-| 3     | $0837    | -           | Copy character ROM from $D000 to $E000                          |
-| 4     | $0844    | sub_1B28    | Bank ROMs back in                                               |
-| 5     | $0847    | sub_15CD    | Load custom character patterns to $E2F0                         |
-| 6     | $0848    | sub_0BF3    | Initialize screen and display title menu                        |
-| 7     | $0849    | sub_0E56    | Set up raster IRQ handler                                       |
+The [glyph loader](../disassembly/$15CD-$1A3E_graphics_data.asm) copies `$15F0–$171F` into RAM at `$E2F0–$E41F`. The `$AB` at `$1720` stops it. That is 304 bytes, eight per code from `$5E` to `$83`. See the [memory layout](memory_layout.md).
 
-## Screen Initialization (sub_0BF3)
+## Screen initialization
 
-Located at `$0BF3-$0E13_menu_text.asm`, this routine:
+[`$0BF3`](../disassembly/$0BF3-$0E13_menu_text.asm) calls the KERNAL screen clear at `$E544` and sets the border blue and background black. It draws a white frame with codes `$61–$68` around rows 0–20. Rows 1–19, columns 1–38, get dark gray meadow glyphs. `$0C51` reads a byte starting at `$0801`, uses bit 0 to choose `$69` or `$6A` and advances its low operand byte at `$0C52`. This is separate from the [map decoder](map.md#meadow-variation). Rows 21–24 are filled with blue reversed spaces.
 
-1. **Clear Screen** - Calls KERNAL routine `BASIC_CLRSCR`
-2. **Set Colors**:
-   - Border: Blue ($06)
-   - Background: Black ($00)
-3. **Draw Frame** - Places border characters ($61-$68) around screen edges
-4. **Fill Interior** - Uses self-modifying code at $0C51 to create checkered terrain pattern:
-   - Reads from BASIC header memory, masks with $01
-   - Produces alternating $69/$6A (meadow tile variants)
-   - Sets color to Dark Gray ($0B)
-5. **Display Text** - Outputs title text from data at $0CD3
+## Title text data
 
-## Title Text Data
+The **208 bytes** at `$0CD3–$0DA2` contain eight records followed by a second terminator. Each record starts with a color and column, then PETSCII bytes terminated by `$5C`. `$0DA3` prints two carriage returns between lines. The table shows decimal offsets and normalized text, including the blank record.
 
-The PETSCII-encoded text at $0CD3-$0D70 contains color codes and formatting:
+| Offset | Column | Initial color | Text |
+|-------:|-------:|---------------|------|
+| 0 | 11 | Yellow `$07` | DIRK MEIER SCHRIEB: |
+| 26 | 13 | White `$01` | WELTENDÄMMERUNG |
+| 44 | 8 | Green `$05` | (C) 1987 MARKT UND TECHNIK |
+| 82 | 7 | Light blue `$0E` | EIN FANTASY-STRATEGIE-SPIEL |
+| 114 | 11 | Light blue `$0E` | FÜR ZWEI FELDHERREN |
+| 140 | 0 | Black `$00` | (blank) |
+| 143 | 9 | Purple `$04` | `<F1>` ALTES SPIEL LADEN |
+| 174 | 8 | Purple `$04` | `<F3>` NEUES SPIEL STARTEN |
 
-| Offset  | Content                       | Color            |
-|---------|-------------------------------|------------------|
-| +0      | "DIRK MEIER SCHRIEB:"         | Yellow ($07)     |
-| +26     | "WELTENDAEMMERUNG"            | White ($01)      |
-| +44     | "(C) 1987 MARKT UND TECHNIK"  | Green ($05)      |
-| +72     | "EIN FANTASY-STRATEGIE-SPIEL" | Light Blue ($0E) |
-| +101    | "FUER ZWEI FELDHERREN"        | Light Blue ($0E) |
-| +124    | "<F1> ALTES SPIEL LADEN"      | Purple ($04)     |
-| +148    | "<F3> NEUES SPIEL STARTEN"    | Purple ($04)     |
+Inside the text, PETSCII `$97` chooses dark gray and `$A9` produces screen code `$69`, a meadow glyph used between words. `$9E`, `$1E`, `$9A` and `$9C` select yellow, green, light blue and purple. See the [C64 color codes](https://www.c64-wiki.com/wiki/Color).
 
-**Format Characters:**
-- `$5C` = Line break (carriage return)
-- `$97` = Reverse video on
-- `$A9` = Space (reverse video)
-- `$9E`, `$9A`, `$9C`, `$1E` = Color control codes
+## Title IRQ and input
 
-## Menu Input Handling
+`$0DAB` installs `title_irq_0DC2` in `$0314–$0315` and initializes `$0346` and `$0342` to two. Every second IRQ, the handler uses the low nibble of a byte read from page `$08` to select one of the 16 bytes at `$E348–$E357`, the two meadow glyphs. It changes that byte and modulates SID filter cutoff and voice frequency registers before chaining to `$EA31` for normal KERNAL service.
 
-At $0CBB, the routine polls for keyboard input:
+`$0CBB` polls `GETIN`. F3 (`$86`) reaches `$0CCF` directly. F1 (`$85`) calls [`$2364`](save_format.md#filename-and-io) for a disk load. On success the value reaching `$0CCF` is `$C4`. The byte stored at `$035D` is tested after the gameplay IRQ is installed.
 
-```
-L0CBB:  JSR GETIN           ; Read keyboard
-        CMP #$86            ; F3 key?
-        BEQ loc_0CCF        ; Yes: new game
-        CMP #$85            ; F1 key?
-        BNE L0CBB           ; No: keep polling
-        STA $035D           ; Store menu selection
-        JSR sub_2364        ; Load saved game
-```
+## Gameplay IRQ
 
-| Key | Code | Action | Next Step |
-|-----|------|--------|-----------|
-| F1 | $85 | Load saved game | Calls sub_2364 (disk I/O) |
-| F3 | $86 | Start new game | Proceeds to game init |
+[`$0E56`](../disassembly/$0E14-$0F05_sound_sprites.asm) installs `game_irq_0E7A`. The handler acknowledges `$D019` and has two paths.
 
-The menu selection is stored in `MENU_SELECT` ($035D).
+- Raster interrupts alternate the background register `$D021` between green (`$05`) near raster line 0 and blue (`$06`) at line 220. The routine schedules the next line via `$D012`.
+- Other IRQs count down `$0348`. Every seventh tick, the routine rotates the eight bytes of the river glyph (`$E358–$E35F`), shifting rows and rotating bits. The jump at `$0EAB` normally goes to `$EA7E`. `$23B9` and `$23BD` patch its low operand byte at `$0EAC` to choose normal keyboard service at `$EA31` or the shorter exit at `$EA7E`.
 
-## Animation Sequence
+## Transition into play
 
-After menu selection, the initialization continues with a dramatic reveal:
+Both menu choices reach the same [scroll and sound sequence](../disassembly/$1A3F-$1E8A_utilities_render.asm).
 
-### Victory Music + Scroll Up (sub_1C88 at $1C88)
+1. `$1C88` calls `$1AB4` 19 times, shifting the title down while the filter and frequency high bytes descend. It temporarily changes the comparison operand at `$1ACF`.
+2. `$15CD` reloads the glyphs modified by the title IRQ.
+3. `$1CBC` calls `$1BF0` 19 times. The initial Y offset `$ED` wraps through zero as map rows enter from below. The SID sweep rises.
+4. `$1C35` sets up the cursor, `$1CE2` writes the noise waveform to the three voice controls and `$1D0E` draws the initial status. The [input loop](program_flow.md#input-and-dispatch) begins at `$0885`.
 
-```
-sub_1C88:
-        JSR sub_0E14        ; Initialize SID
-        LDA #$F7
-        STA SID_RESFLT      ; Set filter resonance
-        LDX #$13            ; 19 iterations
+The shared SID routine `$1CE4` writes the three voice control registers. `$20` selects sawtooth with the gate off and `$81` selects noise with the gate on. The actual delay loop is `$1CF3`, which calls the KERNAL busy wait at `$EEB3`. See the [SID register map](https://www.c64-wiki.com/wiki/SID) and [KERNAL listing](https://www.pagetable.com/docs/C64_KERNAL_03_LST.pdf).
 
-L1C97:  TXA
-        PHA
-        JSR sub_1AB4        ; Scroll screen up one row
-        PLA
-        TAX
-        ASL A               ; X * 8
-        ASL A
-        ASL A
-        STA SID_FCUTH       ; Ascending filter cutoff
-        STA SID_V1FREQH     ; Ascending pitch
-        STA SID_V2FREQH
-        STA SID_V3FREQH
-        LDY #$19
-        JSR sub_1CF3        ; Delay
-        DEX
-        BNE L1C97
-```
-
-**Effect**: Screen scrolls up 19 rows while playing ascending tones.
-
-### Defeat Music + Scroll Down (sub_1CBC at $1CBC)
-
-```
-sub_1CBC:
-        JSR sub_0E14        ; Initialize SID
-        LDX #$13            ; 19 iterations
-
-L1CC6:  TXA
-        PHA
-        JSR sub_1BF0        ; Scroll screen down one row
-        PLA
-        TAX
-        EOR #$FF            ; Invert for descending
-        ASL A
-        ASL A
-        ASL A
-        STA SID_V1FREQH     ; Descending pitch
-        STA SID_V2FREQH
-        STA SID_V3FREQH
-        STA SID_FCUTH       ; Descending filter
-        DEX
-        BNE L1CC6
-```
-
-**Effect**: Screen scrolls down 19 rows while playing descending tones.
-
-## IRQ Setup
-
-The title screen sets up an IRQ handler at $0DAB:
-
-```
-sub_0DAB:
-        SEI                 ; Disable interrupts
-        LDA #$C2
-        STA IRQ_VECTOR_LO   ; IRQ -> $0DC2
-        LDA #$0D
-        STA IRQ_VECTOR_HI
-        LDA #$02
-        STA $0346           ; IRQ counter
-        CLI
-        RTS
-```
-
-This enables smooth animation during the title display.
-
-## Memory Usage
-
-| Address     | Size       | Purpose                         |
-|-------------|------------|---------------------------------|
-| $0CD3-$0D70 | ~160 bytes | Title text data (PETSCII)       |
-| $0340-$0359 | 26 bytes   | Zero page variables (cleared)   |
-| $035D       | 1 byte     | Menu selection storage          |
-| $C000-$C3FF | 1024 bytes | Screen memory                   |
-| $D800-$DBE7 | 1000 bytes | Color RAM                       |
-| $E000-$EFFF | 4096 bytes | Character set (copied from ROM) |
-| $E2F0-$E408 | 280 bytes  | Custom character patterns       |
-
-## Color Scheme
-
-| Element          | Color Code | Color      |
-|------------------|------------|------------|
-| Border           | $06        | Blue       |
-| Background       | $00        | Black      |
-| Frame characters | $0B        | Dark Gray  |
-| Interior fill    | $0B        | Dark Gray  |
-| Title text       | $01        | White      |
-| Credits          | $07        | Yellow     |
-| Subtitle         | $0E        | Light Blue |
-| Menu options     | $04        | Purple     |
-
-## Program Flow
-
-```mermaid
-flowchart TD
-    A[POWER ON<br/>SYS 2061] --> B[Hardware Init<br/>$080D]
-    B --> C[Copy Char ROM<br/>$D000 → $E000]
-    C --> D[Load Custom Characters<br/>sub_15CD]
-    D --> E[Display Title Screen<br/>sub_0BF3]
-    E --> F{Wait for<br/>F1 or F3}
-
-    F -->|F1| G[Load Saved Game<br/>sub_2364]
-    F -->|F3| H[Decompress Map<br/>sub_1721]
-
-    G --> I[Scroll Up + Victory Music<br/>sub_1C88]
-    H --> I
-
-    I --> J[Scroll Down + Defeat Music<br/>sub_1CBC]
-    J --> K[Init Cursor Sprite<br/>sub_1C35]
-    K --> L[Main Game Loop<br/>$0885]
-```
-
-## Related Files
-
-| File                               | Description                          |
-|------------------------------------|--------------------------------------|
-| `$080D-$0884_initialization.asm`   | Main startup sequence                |
-| `$0BF3-$0E13_menu_text.asm`        | Title display, text data, menu input |
-| `$0E14-$0F05_sound_sprites.asm`    | SID initialization, IRQ setup        |
-| `$15CD-$1A3E_graphics_data.asm`    | Custom character loading             |
-| `$1A3F-$1E8A_utilities_render.asm` | Scroll routines, music sequences     |
-| `$2307-$23D7_file_io.asm`          | Load game routine (sub_2364)         |
+The [victory fanfare](victory_conditions.md#victory-display) is a separate sequence at `$1456`.

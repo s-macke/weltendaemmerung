@@ -1,86 +1,45 @@
-# Weltendaemmerung Save Game Format
+# C64 save game format
 
-This document describes the save/load file format for the C64 game "Weltendaemmerung".
+The game saves between complete rounds. After Dailor's gate phase it restores movement and increments the completed-round counter. Rounds 1–14 offer `WEITER` or `SAVE GAME`. At 15 the game ends. F1 on the title screen loads a save and resumes with Eldoin's movement phase. The [browser port](../PORTING.md) omits disk I/O.
 
-## Overview
+## Save file structure
 
-The game saves the complete game state to disk using the KERNAL SAVE/LOAD routines. The save file contains a contiguous memory block that captures all dynamic game data.
+`$2307` calls KERNAL `SAVE` (`$FFD8`) with `A=$F7` pointing at the start word `$4FF0` and `X=$79`, `Y=$66` specifying the **exclusive** end `$6679`. The resulting PRG is **5,771 bytes**, including its two-byte load address. File offsets are decimal and start at zero.
 
-## Save File Structure
+| File offset | Memory range, inclusive | Bytes | Contents |
+|------------:|-------------------------|------:|----------|
+| 0 | — | 2 | Load address `F0 4F` |
+| 2 | `$4FF0–$4FFF` | 16 | Counters and gate flags |
+| 18 | `$5000–$5C7F` | 3,200 | Visible map codes |
+| 3,218 | `$5C80–$5F9F` | 800 | Gap, saved verbatim |
+| 4,018 | `$5FA0–$6677` | 1,752 | 292 unit records |
+| 5,770 | `$6678` | 1 | Extra byte with no defined meaning |
 
-| Memory Range  | Size (bytes) | Description                     |
-|---------------|-------------:|---------------------------------|
-| $4FF0-$4FFF   |           16 | Game State Variables            |
-| $5000-$5F9F   |        3,200 | Map Data (80×40 tiles)          |
-| $5FA0-$6678   |        1,753 | Unit Records (~292 units)       |
-| **Total**     |    **5,769** | Complete save file size         |
+The payload alone is `$6679 - $4FF0 = $1689` (5,769 bytes). VICE produced a file with this header and a payload matching the memory dump byte for byte. Preserve the gap and trailing byte when round-tripping an existing save. Their values need not be zero.
 
-## Detailed Memory Layout
+### Game state variables
 
-### Game State Variables ($4FF0-$4FFF)
+| Address | Meaning |
+|---------|---------|
+| `$4FF0` | Surviving Dailor units, **binary** `$9F` (159) initially |
+| `$4FF1` | Unused by the game logic |
+| `$4FF2–$4FFE` | One [gate flag](torphase.md) per site. `$00` permits toggling, `$FF` disables the destroyed gate |
+| `$4FFF` | Completed rounds in packed BCD, initially `$00` |
 
-| Address | Size | Name               | Description                              |
-|---------|-----:|--------------------|------------------------------------------|
-| $4FF0   |    1 | STATE_DAILOR_UNITS | Dailor unit counter (decremented on kill)|
-| $4FF1   |    1 | (reserved)         | Padding/unused                           |
-| $4FF2   |   13 | STATE_GATE_FLAGS   | Gate/fortification flags for 13 locations|
-| $4FFF   |    1 | STATE_TURN_COUNTER | Current turn number (BCD, max $15)       |
+The player, phase, cursor, scroll position and self-modified combat bonus index are outside this range. A disk save captures a round boundary. It cannot restore an arbitrary mid-action machine state.
 
-### Map Data ($5000-$5F9F)
+### Map data and unit records
 
-The map is stored as an 80×40 grid of tiles (3,200 bytes).
+For zero-based coordinates, the visible byte is at `$5000 + 80*y + x`. A living unit covers its terrain with a glyph `$74–$83`. Subtract `$74` to recover the type. The underlying terrain is field 5 in the [unit record](units.md#unit-data-structure), which can change during the gate phase.
 
-- **Width:** 80 tiles (X: 0-79)
-- **Height:** 40 tiles (Y: 0-39)
-- **Byte Order:** Row-major (each row is 80 consecutive bytes)
-- **Address Formula:** `tile_address = $5000 + (Y × 80) + X`
+Read exactly **292** records starting at file offset 4,018. Record `i` is at `4018 + 6*i`. The initial split is 133 Eldoin and 159 Dailor. Destroyed units retain their slots with `Y=$FF`. If a reader needs the type of a destroyed unit, use its slot in the original [placement stream](units.md#initial-unit-placement). A record number is distinct from a type number.
 
-Each byte represents a terrain or unit tile:
-- Terrain tiles: Various character codes (grass, water, forest, etc.)
-- Unit tiles: $74-$83 (unit type + $74)
+### Why there is no reliable terminator
 
-### Unit Records ($5FA0-$6678)
+The placement stream ends with `$FF`. At `$1003`, `CMP #$FF` leaves A unchanged. The branch to `$1012` sets Y to 4 and stores **`$FF` at `$667C`**, four bytes past the first unused record address `$6678`. This write lies outside the file.
 
-Units are stored as 6-byte records in a contiguous array.
+The loops at `$20C0` and `$20D3` instead stop at a **zero** in field 4. On a fresh game they can continue past the records. In VICE, resetting attacks wrote `$01` to `$667B` and restoring movement wrote `$FF` there. Loading the file leaves `$667C` untouched. A reader should use the fixed record count.
 
-#### Unit Record Structure (6 bytes)
+## Filename and I/O
 
-*See [units.md](units.md#unit-data-structure) for the 6-byte unit record format.*
-
-#### End Marker
-
-The unit list terminates when `unit[4]` (B_max) equals $00.
-
-#### Unit Count
-
-- Total units: ~292 (Eldoin: 128, Dailor: 164)
-- Maximum capacity: 292 units × 6 bytes = 1,752 bytes + terminator
-
-#### Unit Types (stored implicitly by position in list)
-
-| Index | Player | Unit Type (German)    | Unit Type (English)  |
-|------:|--------|----------------------|----------------------|
-|     0 | Eldoin | Schwertträger        | Swordsman            |
-|     1 | Eldoin | Bogenschützen        | Archers              |
-|     2 | Eldoin | Adler                | Eagle                |
-|     3 | Eldoin | Lanzenträger         | Spearman             |
-|     4 | Eldoin | Kriegsschiff         | Warship              |
-|     5 | Eldoin | Reiterei             | Cavalry              |
-|     6 | Eldoin | Feldherr             | Commander            |
-|     7 | Dailor | Bogenschützen        | Archers              |
-|     8 | Dailor | Katapult             | Catapult             |
-|     9 | Dailor | Blutsauger           | Bloodsucker          |
-|    10 | Dailor | Axtmänner            | Axemen               |
-|    11 | Dailor | Feldherr             | Commander            |
-|    12 | Dailor | Lindwurm             | Dragon               |
-|    13 | Dailor | Rammbock             | Battering Ram        |
-|    14 | Dailor | Wagenfahrer          | Chariot              |
-|    15 | Dailor | Wolfsreiter          | Wolf Rider           |
-
-
-### Filename Format
-
-- Single letter filename: `@0:X,S,W` where X is A-Z
-- User enters one letter via keyboard (validated A-Z only)
-- Stored at $035C (SAVE_LETTER / TEMP_COMBAT variable)
-
+`$2347` accepts a single uppercase letter A–Z via `GETIN` and stores it in `$035C`. `SETNAM` receives length 1 and that address. The drive is device 8. The file is a PRG named, for example, `A`. `$2364` uses `LOAD` (`$FFD5`) with secondary address 1 so the header determines the load address. Both routines retry after a disk error. See the [file I/O listing](../disassembly/$2307-$23D7_file_io.asm).

@@ -1,8 +1,7 @@
 /* Weltendämmerung - Main Stylesheet
    Imports Tailwind and shared screen styles */
 
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+@config "../tailwind.config.js";
 
 /* Screen styles are loaded by individual screen modules */

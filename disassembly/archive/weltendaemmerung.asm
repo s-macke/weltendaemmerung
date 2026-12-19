@@ -70,7 +70,7 @@ loc_0885:
         LDX #$32
 
 L0887:
-        JSR $EEB3
+        JSR KERNAL_DELAY_1MS
         DEX
         BNE L0887
 
@@ -118,7 +118,7 @@ loc_08CA:
 
 loc_08CD:
         JSR sub_09F2
-        JSR sub_23C3
+        JSR check_west_edge_23C3
         JSR sub_1EE2
         LDA $0354
         AND #$10
@@ -579,7 +579,7 @@ L0BC2:
         .byte $03, $03, $01, $03, $00, $04, $03, $03, $04, $01, $03, $03, $01, $04, $07, $04  ; ................
 
 sub_0BF3:
-        JSR BASIC_CLRSCR
+        JSR KERNAL_CLEAR_SCREEN
         LDA #$06
         STA VIC_EXTCOL
         LDA #$00
@@ -599,8 +599,8 @@ L0C02:
         LDX #$13
 
 L0C19:
-        JSR $E9F0
-        JSR $EA24
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
         LDA #$68
         LDY #$00
         STA ($D1),Y
@@ -624,8 +624,8 @@ L0C19:
         LDX #$13
 
 L0C49:
-        JSR $E9F0
-        JSR $EA24
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
         LDY #$26
 
 L0C51:
@@ -668,7 +668,7 @@ L0C92:
         STA $D3
         TYA
         PHA
-        JSR $E56C
+        JSR KERNAL_SYNC_CURSOR
         PLA
         TAY
 
@@ -731,12 +731,47 @@ sub_0DAB:
         STA $0342
         CLI
         RTS
-        .byte $CE, $46, $03, $F0, $03, $4C, $31, $EA, $A9, $02, $8D, $46, $03, $AD, $01, $08  ; Nf...l1....f....
-        .byte $EE, $D0, $0D, $29, $0F, $AA, $20, $22, $1B, $BD, $48, $E3, $A8, $20, $28, $1B  ; .P.).. "..h.. (.
-        .byte $AD, $42, $03, $E9, $01, $D0, $02, $A9, $FF, $9D, $48, $E3, $8C, $42, $03, $EE  ; .b...P....h..b..
-        .byte $43, $03, $CE, $44, $03, $AD, $43, $03, $CD, $44, $03, $90, $03, $AD, $44, $03  ; c.Nd..c.Md....d.
-        .byte $8D, $16, $D4, $4A, $6A, $6A, $8D, $01, $D4, $8D, $08, $D4, $8D, $0F, $D4, $4C  ; ..Tjjj..T..T..Tl
-        .byte $31, $EA  ; 1.
+
+title_irq_0DC2:
+        DEC $0346
+        BEQ L0DCA
+        JMP KERNAL_IRQ
+
+L0DCA:
+        LDA #$02
+        STA $0346
+        LDA $0801
+        INC $0DD0
+        AND #$0F
+        TAX
+        JSR sub_1B22
+        LDA $E348,X
+        TAY
+        JSR sub_1B28
+        LDA $0342
+        SBC #$01
+        BNE L0DEB
+        LDA #$FF
+
+L0DEB:
+        STA $E348,X
+        STY $0342
+        INC $0343
+        DEC $0344
+        LDA $0343
+        CMP $0344
+        BCC L0E02
+        LDA $0344
+
+L0E02:
+        STA SID_FCUTH
+        LSR A
+        ROR A
+        ROR A
+        STA SID_V1FREQH
+        STA SID_V2FREQH
+        STA SID_V3FREQH
+        JMP KERNAL_IRQ
 
 sub_0E14:
         LDA #$4F
@@ -784,18 +819,58 @@ sub_0E56:
         STA VIC_IRQMSK
         CLI
         RTS
-        .byte $AD, $19, $D0, $8D, $19, $D0, $30, $2C, $CE, $48, $03, $D0, $24, $D8, $A2, $06  ; ..P..P0,Nh.P$X..
-        .byte $20, $22, $1B, $AC, $5F, $E3, $BD, $58, $E3, $0A, $69, $00, $9D, $59, $E3, $CA  ;  ".._..x..i..y.J
-        .byte $10, $F4, $20, $28, $1B, $98, $0A, $69, $00, $8D, $58, $E3, $A9, $07, $8D, $48  ; .. (...i..x....h
-        .byte $03, $4C, $7E, $EA, $AD, $12, $D0, $C9, $DC, $B0, $0D, $A9, $05, $8D, $21, $D0  ; .l~...PI......!P
-        .byte $A9, $DC, $8D, $12, $D0, $4C, $BC, $FE, $A9, $06, $8D, $21, $D0, $A9, $00, $8D  ; ....Pl.....!P...
-        .byte $12, $D0, $4C, $BC, $FE  ; .Pl..
+
+game_irq_0E7A:
+        LDA VIC_VICIRQ
+        STA VIC_VICIRQ
+        BMI L0EAE
+        DEC $0348
+        BNE L0EAB
+        CLD
+        LDX #$06
+        JSR sub_1B22
+        LDY $E35F
+
+L0E90:
+        LDA $E358,X
+        ASL A
+        ADC #$00
+        STA $E359,X
+        DEX
+        BPL L0E90
+        JSR sub_1B28
+        TYA
+        ASL A
+        ADC #$00
+        STA $E358
+        LDA #$07
+        STA $0348
+
+L0EAB:
+        JMP KERNAL_IRQ_EXIT
+
+L0EAE:
+        LDA VIC_RASTER
+        CMP #$DC
+        BCS L0EC2
+        LDA #$05
+        STA VIC_BGCOL0
+        LDA #$DC
+        STA VIC_RASTER
+        JMP KERNAL_RESTORE_RTI
+
+L0EC2:
+        LDA #$06
+        STA VIC_BGCOL0
+        LDA #$00
+        STA VIC_RASTER
+        JMP KERNAL_RESTORE_RTI
 
 sub_0ECF:
         JSR sub_1F1C
         CMP #$04
         BNE L0ED9
-        JMP loc_1EA8
+        JMP end_phase_1EA8
 
 L0ED9:
         LDA $034A
@@ -1100,7 +1175,7 @@ L1327:
         RTS
 
 L1328:
-        JSR sub_13AE
+        JSR check_attack_range_13AE
         LDX $034F
         LDA $0357
         CMP #$08
@@ -1135,24 +1210,24 @@ L1350:
 
 L1361:
         LDA $0357
-        JSR sub_15AC
+        JSR play_unit_sound_15AC
         JSR sub_2263
-        JSR sub_1445
+        JSR spend_attack_1445
         LDA #$71
         PHA
         JMP loc_140E
 
 L1373:
         LDA $0357
-        JSR sub_15AC
+        JSR play_unit_sound_15AC
         LDA $034F
         SEC
         SBC #$0B
-        JSR sub_15AC
-        JSR sub_1445
+        JSR play_unit_sound_15AC
+        JSR spend_attack_1445
         LDX $0357
         LDA $1047,X
-        JSR sub_1567
+        JSR add_damage_bonus_1567
         STA $035C
         JSR sub_1FF6
         LDY #$02
@@ -1171,29 +1246,29 @@ loc_13A6:
         STA VIC_SP0COL
         JMP sub_1EE2
 
-sub_13AE:
+check_attack_range_13AE:
         LDA $0355
         SEC
         SBC $034B
-        JSR $BC3C
-        JSR $BC0C
+        JSR BASIC_SIGNED_BYTE_TO_FAC
+        JSR BASIC_FAC_TO_ARG
         LDA $61
-        JSR $BA2B
-        JSR $BBCA
+        JSR BASIC_MUL_ARG
+        JSR BASIC_STORE_FAC_57
         LDA $0356
         SEC
         SBC $034C
-        JSR $BC3C
-        JSR $BC0C
+        JSR BASIC_SIGNED_BYTE_TO_FAC
+        JSR BASIC_FAC_TO_ARG
         LDA $61
-        JSR $BA2B
+        JSR BASIC_MUL_ARG
         LDA #$57
         LDY #$00
-        JSR $BA8C
+        JSR BASIC_LOAD_ARG
         LDA $61
-        JSR $B86A
-        JSR $BF71
-        JSR $BC9B
+        JSR BASIC_ADD_ARG
+        JSR BASIC_SQRT
+        JSR BASIC_FAC_TO_FIXED
         LDX $0357
         LDA $1027,X
         CMP #$12
@@ -1218,7 +1293,7 @@ L13FD:
         LDY #$05
         LDA ($F9),Y
         PHA
-        JSR sub_2197
+        JSR death_sound_2197
 
 loc_140E:
         JSR sub_1F1C
@@ -1235,19 +1310,19 @@ loc_140E:
         LDX $0347
         LDA $034F
         CMP #$11
-        BEQ loc_1456
+        BEQ show_victory_1456
         LDA $0347
         BNE L1442
         DEC $4FF0
         BNE L1442
         LDA #$01
         STA $034F
-        JMP loc_1456
+        JMP show_victory_1456
 
 L1442:
         JMP loc_13A6
 
-sub_1445:
+spend_attack_1445:
         LDA $0358
         STA $F9
         LDA $0359
@@ -1257,7 +1332,7 @@ sub_1445:
         STA ($F9),Y
         RTS
 
-loc_1456:
+show_victory_1456:
         LDX #$02
         JSR sub_1581
         JSR sub_1CE2
@@ -1305,12 +1380,12 @@ L149A:
         DEX
         STX VIC_EXTCOL
         STX VIC_BGCOL0
-        JSR BASIC_CLRSCR
+        JSR KERNAL_CLEAR_SCREEN
         LDX #$06
         JSR sub_1581
         LDX #$09
         LDY #$10
-        JSR $E50C
+        JSR KERNAL_SET_CURSOR
         LDX #$00
 
 L14D2:
@@ -1321,7 +1396,7 @@ L14D2:
         BNE L14D2
         LDX #$0C
         LDY #$0F
-        JSR $E50C
+        JSR KERNAL_SET_CURSOR
         LDA $034F
         CMP #$11
         BNE L14F3
@@ -1346,7 +1421,7 @@ L1504:
         BEQ L1504
         LDX #$F6
         TXS
-        JSR sub_23BD
+        JSR skip_keyboard_irq_23BD
         JMP loc_080D
         .byte $DB, $20, $14, $1A, $67, $11, $45, $1D, $ED, $15, $67, $11, $14, $1A, $89, $13  ; . ..g.e...g.....
         .byte $81, $0F, $ED, $15, $81, $0F, $0A, $0D, $3B, $17, $67, $11, $A2, $0E, $3B, $17  ; ........;.g...;.
@@ -1355,7 +1430,7 @@ L1504:
         .byte $54, $48, $41, $49, $4E, $46, $41, $4C, $20, $53, $49, $4E, $44, $20, $4E, $55  ; thainfal sind nu
         .byte $4E, $20, $44, $49, $45  ; n die
 
-sub_1567:
+add_damage_bonus_1567:
         PHA
         LDA $E000
         AND #$07
@@ -1375,14 +1450,16 @@ sub_1581:
         DEX
         BNE sub_1581
         RTS
+
+unit_sounds_158A:
         .byte $29, $21, $D1, $21, $78, $21, $A4, $21, $D1, $21, $29, $21, $29, $21, $D1, $21  ; )!Q!x!.!Q!)!)!Q!
         .byte $15, $22, $78, $21, $29, $21, $29, $21, $5B, $21, $FD, $21, $D1, $21, $31, $22  ; ."x!)!)![!.!Q!1"
         .byte $63, $22  ; c"
 
-sub_15AC:
+play_unit_sound_15AC:
         ASL A
         TAX
-        LDA $158A,X
+        LDA unit_sounds_158A,X
         STA $15BB
         LDA $158B,X
         STA $15BC
@@ -1567,8 +1644,8 @@ sub_1A3F:
         LDX #$13
 
 L1A41:
-        JSR $E9F0
-        JSR $EA24
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
         LDY #$02
 
 L1A49:
@@ -1591,8 +1668,8 @@ sub_1A5E:
         LDX #$13
 
 L1A60:
-        JSR $E9F0
-        JSR $EA24
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
         LDY #$25
 
 L1A68:
@@ -1614,12 +1691,12 @@ sub_1A7B:
         LDX #$01
 
 L1A7D:
-        JSR $E9F0
-        JSR $EA24
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
         JSR sub_1A9A
         INX
-        JSR $E9F0
-        JSR $EA24
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
         LDY #$26
 
 L1A8F:
@@ -1652,12 +1729,12 @@ sub_1AB4:
         LDX #$13
 
 L1AB6:
-        JSR $E9F0
-        JSR $EA24
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
         JSR sub_1A9A
         DEX
-        JSR $E9F0
-        JSR $EA24
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
         LDY #$26
 
 L1AC8:
@@ -1726,8 +1803,8 @@ loc_1B2E:
         LDX #$01
 
 loc_1B36:
-        JSR $E9F0
-        JSR $EA24
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
         LDA #$01
         STA $0343
         LDY $0340
@@ -1767,8 +1844,8 @@ loc_1B7D:
         LDX #$01
 
 L1B85:
-        JSR $E9F0
-        JSR $EA24
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
         LDY $0344
         LDA ($B4),Y
         LDY $0345
@@ -1960,14 +2037,14 @@ sub_1CEE:
         JMP sub_1CE4
 
 sub_1CF3:
-        JSR $EEB3
+        JSR KERNAL_DELAY_1MS
         DEY
         BNE sub_1CF3
         RTS
 
 sub_1CFA:
-        JSR $E9F0
-        JSR $EA24
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
         LDY #$27
 
 L1D02:
@@ -1981,9 +2058,9 @@ L1D02:
 
 sub_1D0E:
         LDX #$16
-        JSR $E9FF
+        JSR KERNAL_CLEAR_ROW
         LDY #$0A
-        JSR $E50C
+        JSR KERNAL_SET_CURSOR
         LDX $0347
         LDA $1D34,X
         TAX
@@ -2037,7 +2114,7 @@ sub_1E9A:
         INX
         JMP sub_1E9A
 
-loc_1EA8:
+end_phase_1EA8:
         LDA $034A
         ASL A
         CLC
@@ -2045,8 +2122,8 @@ loc_1EA8:
         ADC #$01
         CMP #$06
         BNE L1EC1
-        JSR sub_20C0
-        JSR sub_227E
+        JSR restore_movement_20C0
+        JSR complete_round_227E
         LDA #$00
         JMP loc_1ECE
 
@@ -2058,7 +2135,7 @@ L1EC1:
 
 L1EC9:
         PHA
-        JSR sub_20D3
+        JSR reset_attacks_20D3
         PLA
 
 loc_1ECE:
@@ -2079,7 +2156,7 @@ sub_1EE2:
         BCS L1F14
         PHA
         LDX #$18
-        JSR $E9FF
+        JSR KERNAL_CLEAR_ROW
         PLA
 
 loc_1EF1:
@@ -2087,9 +2164,9 @@ loc_1EF1:
         LDA $1D39,X
         PHA
         LDX #$17
-        JSR $E9FF
+        JSR KERNAL_CLEAR_ROW
         LDY #$0F
-        JSR $E50C
+        JSR KERNAL_SET_CURSOR
         PLA
         TAX
         JSR sub_1E9A
@@ -2159,14 +2236,14 @@ sub_1F69:
 
 sub_1F77:
         LDX $A7
-        JSR $E9F0
-        JSR $EA24
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
         LDY $A8
         RTS
 
 sub_1F82:
         JSR sub_2263
-        JMP loc_2178
+        JMP sub_2178
 
 sub_1F88:
         JSR CHROUT
@@ -2199,9 +2276,9 @@ sub_1FAB:
         SBC #$0B
         STA $0346
         LDX #$18
-        JSR $E9FF
+        JSR KERNAL_CLEAR_ROW
         LDY #$0A
-        JSR $E50C
+        JSR KERNAL_SET_CURSOR
         LDA #$52
         JSR sub_1F88
         LDX $0346
@@ -2270,7 +2347,7 @@ sub_2013:
         LDY #$00
 
 L203E:
-        JSR $EEB3
+        JSR KERNAL_DELAY_1MS
         STY SID_FCUTH
         INY
         CPY #$C8
@@ -2340,7 +2417,7 @@ L20B9:
         BNE L20B9
         RTS
 
-sub_20C0:
+restore_movement_20C0:
         JSR sub_15C2
 
 loc_20C3:
@@ -2355,7 +2432,7 @@ loc_20C3:
 L20D2:
         RTS
 
-sub_20D3:
+reset_attacks_20D3:
         JSR sub_15C2
 
 loc_20D6:
@@ -2427,10 +2504,21 @@ sub_2129:
         LDA #$14
         JSR sub_1CE4
         RTS
-        .byte $20, $75, $20, $A9, $7C, $20, $E7, $20, $8D, $01, $D4, $A9, $55, $20, $F1, $20  ;  u .| . ..T.u . 
-        .byte $20, $EE, $1C, $A2, $04, $20, $81, $15, $A9, $82, $4C, $E4, $1C  ;  .... ....l..
 
-loc_2178:
+sub_215B:
+        JSR sub_2075
+        LDA #$7C
+        JSR sub_20E7
+        STA SID_V1FREQH
+        LDA #$55
+        JSR sub_20F1
+        JSR sub_1CEE
+        LDX #$04
+        JSR sub_1581
+        LDA #$82
+        JMP sub_1CE4
+
+sub_2178:
         JSR sub_1CEE
         JSR sub_2075
         LDA #$0A
@@ -2444,24 +2532,115 @@ loc_2178:
         LDA #$14
         JMP sub_1CE4
 
-sub_2197:
+death_sound_2197:
         JSR sub_209C
         LDA #$A0
         STA SID_V3FREQH
         LDA #$FA
         JMP loc_20AE
-        .byte $20, $75, $20, $A9, $1F, $8D, $18, $D4, $A9, $F7, $8D, $17, $D4, $A9, $C8, $8D  ;  u ....T....T.H.
-        .byte $01, $D4, $8D, $08, $D4, $8D, $0F, $D4, $A9, $77, $20, $E7, $20, $A9, $79, $20  ; .T..T..T.w . .y 
-        .byte $F1, $20, $20, $EE, $1C, $A0, $00, $20, $F3, $1C, $4C, $E2, $1C, $20, $75, $20  ; .  .... ..l.. u 
-        .byte $A9, $77, $20, $F1, $20, $A9, $2F, $8D, $18, $D4, $20, $EE, $1C, $A2, $FF, $8A  ; .w . ./..T .....
-        .byte $4A, $6A, $6A, $8D, $01, $D4, $8D, $08, $D4, $8D, $0F, $D4, $A0, $01, $20, $F3  ; jjj..T..T..T.. .
-        .byte $1C, $CA, $E0, $64, $D0, $E9, $4C, $E2, $1C, $20, $75, $20, $A2, $0F, $20, $A4  ; .J.dP.l.. u .. .
-        .byte $20, $8A, $4A, $6A, $6A, $6A, $6A, $A8, $20, $F3, $1C, $CA, $D0, $F0, $4C, $E2  ;  .jjjjj. ..JP.l.
-        .byte $1C, $20, $75, $20, $20, $EE, $1C, $A2, $00, $8E, $01, $D4, $8E, $08, $D4, $8E  ; . u  ......T..T.
-        .byte $0F, $D4, $A0, $01, $20, $F3, $1C, $E8, $D0, $EF, $4C, $E2, $1C, $20, $75, $20  ; .T.. ...P.l.. u 
-        .byte $A9, $00, $20, $E4, $1C, $A0, $21, $8C, $12, $D4, $A9, $F9, $20, $F1, $20, $A2  ; .. ...!..T.. . .
-        .byte $02, $8E, $0F, $D4, $8E, $0E, $D4, $A0, $01, $20, $F3, $1C, $E8, $D0, $F5, $8E  ; ...T..T.. ...P..
-        .byte $0E, $D4, $A0, $01, $20, $F3, $1C, $CA, $D0, $F5, $A9, $20, $4C, $E4, $1C  ; .T.. ..JP.. l..
+
+sub_21A4:
+        JSR sub_2075
+        LDA #$1F
+        STA SID_VOLUME
+        LDA #$F7
+        STA SID_RESFLT
+        LDA #$C8
+        STA SID_V1FREQH
+        STA SID_V2FREQH
+        STA SID_V3FREQH
+        LDA #$77
+        JSR sub_20E7
+        LDA #$79
+        JSR sub_20F1
+        JSR sub_1CEE
+        LDY #$00
+        JSR sub_1CF3
+        JMP sub_1CE2
+
+sub_21D1:
+        JSR sub_2075
+        LDA #$77
+        JSR sub_20F1
+        LDA #$2F
+        STA SID_VOLUME
+        JSR sub_1CEE
+        LDX #$FF
+
+L21E3:
+        TXA
+        LSR A
+        ROR A
+        ROR A
+        STA SID_V1FREQH
+        STA SID_V2FREQH
+        STA SID_V3FREQH
+        LDY #$01
+        JSR sub_1CF3
+        DEX
+        CPX #$64
+        BNE L21E3
+        JMP sub_1CE2
+
+sub_21FD:
+        JSR sub_2075
+        LDX #$0F
+
+L2202:
+        JSR sub_20A4
+        TXA
+        LSR A
+        ROR A
+        ROR A
+        ROR A
+        ROR A
+        TAY
+        JSR sub_1CF3
+        DEX
+        BNE L2202
+        JMP sub_1CE2
+
+sub_2215:
+        JSR sub_2075
+        JSR sub_1CEE
+        LDX #$00
+
+L221D:
+        STX SID_V1FREQH
+        STX SID_V2FREQH
+        STX SID_V3FREQH
+        LDY #$01
+        JSR sub_1CF3
+        INX
+        BNE L221D
+        JMP sub_1CE2
+
+sub_2231:
+        JSR sub_2075
+        LDA #$00
+        JSR sub_1CE4
+        LDY #$21
+        STY SID_V3CTRL
+        LDA #$F9
+        JSR sub_20F1
+        LDX #$02
+        STX SID_V3FREQH
+
+L2248:
+        STX SID_V3FREQL
+        LDY #$01
+        JSR sub_1CF3
+        INX
+        BNE L2248
+
+L2253:
+        STX SID_V3FREQL
+        LDY #$01
+        JSR sub_1CF3
+        DEX
+        BNE L2253
+        LDA #$20
+        JMP sub_1CE4
 
 sub_2263:
         JSR sub_2075
@@ -2475,7 +2654,7 @@ sub_2263:
         JSR sub_1CF3
         JMP sub_1CE2
 
-sub_227E:
+complete_round_227E:
         LDA $4FFF
         SED
         CLC
@@ -2486,13 +2665,13 @@ sub_227E:
         LDX #$16
 
 L228C:
-        JSR $E9FF
+        JSR KERNAL_CLEAR_ROW
         INX
         CPX #$19
         BNE L228C
         LDX #$16
         LDY #$10
-        JSR $E50C
+        JSR KERNAL_SET_CURSOR
         LDA $4FFF
         JSR sub_1F90
         LDX #$63
@@ -2501,17 +2680,17 @@ L228C:
         CMP #$15
         BNE L22B1
         STA $034F
-        JMP loc_1456
+        JMP show_victory_1456
 
 L22B1:
         LDX #$17
         LDY #$10
-        JSR $E50C
+        JSR KERNAL_SET_CURSOR
         LDX #$36
         JSR sub_1E8B
         LDX #$18
         LDY #$0E
-        JSR $E50C
+        JSR KERNAL_SET_CURSOR
         LDX #$3D
         JSR sub_1E8B
 
@@ -2553,12 +2732,12 @@ L22FF:
 
 loc_2307:
         LDX #$16
-        JSR $E9FF
+        JSR KERNAL_CLEAR_ROW
         INX
-        JSR $E9FF
+        JSR KERNAL_CLEAR_ROW
         LDX #$16
         LDY #$0E
-        JSR $E50C
+        JSR KERNAL_SET_CURSOR
         JSR sub_2347
         LDX #$08
         JSR SETLFS
@@ -2576,7 +2755,7 @@ loc_2307:
         JSR SAVE
         BCC L2346
         LDX #$16
-        JSR $E9FF
+        JSR KERNAL_CLEAR_ROW
         JSR sub_2391
         JMP loc_2307
 
@@ -2586,7 +2765,7 @@ L2346:
 sub_2347:
         LDX #$47
         JSR sub_1E8B
-        JSR sub_23B9
+        JSR enable_keyboard_irq_23B9
 
 L234F:
         JSR GETIN
@@ -2596,7 +2775,7 @@ L234F:
         BCS L234F
         STA $035C
         JSR CHROUT
-        JSR sub_23BD
+        JSR skip_keyboard_irq_23BD
 
 L2363:
         RTS
@@ -2604,7 +2783,7 @@ L2363:
 sub_2364:
         LDX #$12
         LDY #$0E
-        JSR $E50C
+        JSR KERNAL_SET_CURSOR
         JSR sub_2347
         LDX #$08
         LDY #$01
@@ -2622,10 +2801,10 @@ sub_2364:
         JMP sub_2364
 
 sub_2391:
-        JSR sub_23B9
+        JSR enable_keyboard_irq_23B9
         LDX $D6
         LDY #$0F
-        JSR $E50C
+        JSR KERNAL_SET_CURSOR
         LDX #$55
         JSR sub_1E8B
         JSR sub_2129
@@ -2647,11 +2826,11 @@ L23AB:
         BPL L23AB
         RTS
 
-sub_23B9:
+enable_keyboard_irq_23B9:
         LDA #$31
         BNE L23BF
 
-sub_23BD:
+skip_keyboard_irq_23BD:
         LDA #$7E
 
 L23BF:
@@ -2660,7 +2839,7 @@ L23BF:
 L23C2:
         RTS
 
-sub_23C3:
+check_west_edge_23C3:
         LDX $034B
         DEX
         BNE L23C2
@@ -2669,4 +2848,4 @@ sub_23C3:
         BCC L23C2
         LDA #$11
         STA $034F
-        JMP loc_1456
+        JMP show_victory_1456

@@ -8,24 +8,23 @@
 ;
 ; KEY FUNCTIONS USED BY COMBAT SYSTEM:
 ;   sub_1C01 - Get terrain/unit color for display
-;   sub_1CE2 - Set SID voices to noise waveform (unit animation sound)
-;   sub_1CF3 - Delay loop (used for timing in combat animations)
+;   sub_1CE2 - Set SID voices to noise waveform (idle noise control)
+;   sub_1CF3 - Delay loop (used for timing in sound effects)
 ;
 ; =============================================================================
 
 ; -----------------------------------------------------------------------------
-; sub_1A3F - Scroll Screen Left (Shift Characters Right)
+; sub_1A3F - Pan right by shifting the visible cells left
 ; -----------------------------------------------------------------------------
-; Scrolls the visible map area left by shifting all characters one position
-; to the right. Used when player moves cursor past left edge.
-; Processes 19 rows ($13), columns 2-38.
+; Called by $1BCC at the right edge. Copy columns 2-38 to 1-37 on
+; each of the 19 playfield rows before drawing a new right column.
 ; -----------------------------------------------------------------------------
 sub_1A3F:
         LDX #$13
 
 L1A41:
-        JSR $E9F0
-        JSR $EA24
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
         LDY #$02
 
 L1A49:
@@ -45,17 +44,17 @@ L1A49:
         RTS
 
 ; -----------------------------------------------------------------------------
-; sub_1A5E - Scroll Screen Right (Shift Characters Left)
+; sub_1A5E - Pan left by shifting the visible cells right
 ; -----------------------------------------------------------------------------
-; Scrolls the visible map area right by shifting all characters one position
-; to the left. Used when player moves cursor past right edge.
+; Called by $1BBE at the left edge. Copy columns 37-1 to 38-2
+; in descending order before drawing a new left column.
 ; -----------------------------------------------------------------------------
 sub_1A5E:
         LDX #$13
 
 L1A60:
-        JSR $E9F0
-        JSR $EA24
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
         LDY #$25
 
 L1A68:
@@ -83,12 +82,12 @@ sub_1A7B:
         LDX #$01
 
 L1A7D:
-        JSR $E9F0
-        JSR $EA24
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
         JSR sub_1A9A
         INX
-        JSR $E9F0
-        JSR $EA24
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
         LDY #$26
 
 L1A8F:
@@ -139,12 +138,12 @@ sub_1AB4:
         LDX #$13
 
 L1AB6:
-        JSR $E9F0
-        JSR $EA24
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
         JSR sub_1A9A
         DEX
-        JSR $E9F0
-        JSR $EA24
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
         LDY #$26
 
 L1AC8:
@@ -211,7 +210,7 @@ sub_1AD3:
 ; -----------------------------------------------------------------------------
 ; Switches CPU memory configuration to see RAM at $A000-$BFFF and $E000-$FFFF
 ; instead of BASIC and KERNAL ROMs. Disables interrupts during this time.
-; Used to access the copied character ROM or other data in RAM.
+; Also exposes character ROM at $D000 for the startup copy.
 ; -----------------------------------------------------------------------------
 sub_1B22:
         SEI                     ; Disable interrupts
@@ -237,8 +236,8 @@ loc_1B2E:
         LDX #$01
 
 loc_1B36:
-        JSR $E9F0
-        JSR $EA24
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
         LDA #$01
         STA $0343               ; TEMP_CALC (temp calc hi)
         LDY $0340               ; SCROLL_X (map scroll X)
@@ -278,8 +277,8 @@ loc_1B7D:
         LDX #$01
 
 L1B85:
-        JSR $E9F0
-        JSR $EA24
+        JSR KERNAL_SCREEN_ROW
+        JSR KERNAL_COLOR_ROW
         LDY $0344               ; TEMP_STORE (temp storage lo)
         LDA ($B4),Y             ; MAP_PTR (map data ptr lo)
         LDY $0345               ; TEMP_STORE (temp storage hi)
@@ -354,12 +353,12 @@ sub_1BF0:
 ; -------------------
 ; Char Code Range     | Color Code | Color Name  | Used For
 ; --------------------|------------|-------------|------------------
-; $00-$68 (0-104)     | $0B        | Dark Gray   | UI borders, frame
+; $00-$68 (0-104)     | $0B        | Dark Gray   | Fortress walls and frame glyphs on the map
 ; $69     (105)       | $00        | Black       | Wiese (Meadow) var 1
 ; $6A     (106)       | $00        | Black       | Wiese (Meadow) var 2
 ; $6B     (107)       | $06        | Blue        | Fluss (River)
 ; $6C     (108)       | $02        | Red         | Wald (Forest)
-; $6D     (109)       | $01        | White       | Ende (End-Marker)
+; $6D     (109)       | $01        | White       | Ende (End phase)
 ; $6E     (110)       | $06        | Blue        | Sumpf (Swamp)
 ; $6F-$73 (111-115)   | $0B        | Dark Gray   | Tor/Gebirge/Pflaster/Mauer
 ; $74-$7A (116-122)   | $07        | Yellow      | Unit icons
@@ -409,15 +408,12 @@ color_lookup_table:
 ;   - Copies sprite pattern data to VIC bank ($C400)
 ;   - Enables Sprite 0 only
 ;   - Sets initial color to white ($01 = Normal state)
-;   - Positions sprite at center of map view
+;   - Positions sprite at screen cell (20,13) inside the playfield
 ;   - Points sprite to pattern at $C400 (pointer = $10)
 ;
-; The cursor sprite color is used as a state machine for combat:
-;   $01 = Normal (white)
-;   $0A = Attack Select (light green)
-;   $FA = Attack Execute
-;   $F1 = Movement mode
-; -----------------------------------------------------------------------------
+; The lower nibble of VIC_SP0COL stores white ($01, read as $F1) when
+; idle, black ($00, read as $F0) for movement selection, or light red
+; ($0A, read as $FA) for a selected attacker. See $0A70 and $12EE.
 sub_1C35:
         LDX #$23                ; Copy 36 bytes of sprite data
 
@@ -426,7 +422,7 @@ L1C37:
         STA $C400,X             ; Dest: VIC sprite block at $C400
         DEX
         BPL L1C37
-        LDX #$1C                ; Clear remaining sprite block
+        LDX #$1C                ; Clear $C423-$C43F, including the 36th copied byte
 
 L1C42:
         LDA #$00
@@ -445,17 +441,15 @@ L1C42:
         STA $C3F8               ; Sprite 0 pointer = $10 -> $C400
         RTS
 
-; Cursor sprite pattern data (circle/ring shape, 36 bytes)
+; Cursor pattern (35 bytes, then a zero supplied by the clear loop)
         .byte $1F, $80, $00, $3F, $C0, $00, $60, $60, $00, $C0, $30, $00, $C0, $30, $00, $C0
         .byte $30, $00, $C0, $30, $00, $C0, $30, $00, $C0, $30, $00, $60, $60, $00, $3F, $C0
         .byte $00, $1F, $80
 
 ; -----------------------------------------------------------------------------
-; sub_1C88 - Victory Music (Scroll Up Effect)
-; -----------------------------------------------------------------------------
-; Plays ascending victory music while scrolling the screen upward.
-; Used when Eldoin wins by eliminating all Dailor units.
-; -----------------------------------------------------------------------------
+; Title transition, part one. Set the CPX operand at $1ACF to zero so
+; $1AB4 also copies row 0. Shift down 19 times with a descending sweep.
+; Restore the normal stop row afterwards.
 sub_1C88:
         JSR sub_0E14
         LDA #$F7
@@ -487,15 +481,12 @@ L1C97:
         RTS
 
 ; -----------------------------------------------------------------------------
-; sub_1CBC - Defeat Music (Scroll Down Effect)
-; -----------------------------------------------------------------------------
-; Plays descending defeat music while scrolling the screen downward.
-; Used when a player loses.
-; -----------------------------------------------------------------------------
+; Title transition, part two. $1BF0 brings the map into view in 19
+; iterations. Inverting the decreasing counter produces rising values.
 sub_1CBC:
         JSR sub_0E14            ; Initialize SID
-        LDX #$4F
-        STA SID_VOLUME          ; Set volume
+        LDX #$4F                ; Overwritten below
+        STA SID_VOLUME          ; A still holds $C8 from $0E14
         LDX #$13                ; 19 iterations
 
 L1CC6:
@@ -520,8 +511,8 @@ L1CC6:
 ; sub_1CE2 - Set SID Voices to Noise Waveform
 ; -----------------------------------------------------------------------------
 ; Sets all three SID voices to noise waveform ($80) without gate.
-; Used for unit idle animation sound effect - creates a brief noise burst.
-; Called from attack system's sub_12C0 for unit animation.
+; Used by sub_12C0 when the cursor is away from a commander and by
+; sound effects to release the gate on each voice.
 ; -----------------------------------------------------------------------------
 sub_1CE2:
         LDA #$80                ; Noise waveform, gate off
@@ -530,14 +521,15 @@ sub_1CE2:
 ; sub_1CE4 - Set SID Voice Control Registers
 ; -----------------------------------------------------------------------------
 ; Sets all three SID voice control registers to the value in A.
-; Voice control bits: Noise=$80, Pulse=$40, Saw=$20, Triangle=$10, Gate=$01
+; Voice control bits: noise $80, pulse $40, saw $20, triangle $10,
+; test $08, ring modulation $04, sync $02, gate $01
 ;
 ; Input: A = voice control byte
 ; Common values used:
 ;   $80 = Noise waveform, gate off (idle sound)
 ;   $81 = Noise waveform, gate on (sustained sound)
-;   $14 = Triangle waveform, gate off (phase transition)
-;   $20 = Sawtooth waveform (used in music)
+;   $14 = Triangle and ring modulation, gate off
+;   $20 = Sawtooth, gate off (commander idle)
 ; -----------------------------------------------------------------------------
 sub_1CE4:
         STA SID_V1CTRL          ; Voice 1 control
@@ -558,14 +550,14 @@ sub_1CEE:
 ; -----------------------------------------------------------------------------
 ; sub_1CF3 - Delay Loop
 ; -----------------------------------------------------------------------------
-; Creates a delay by calling KERNAL scan keyboard routine multiple times.
+; Calls the KERNAL delay at $EEB3 once per iteration (Y = 0 gives 256).
 ; Uses self-decrementing Y register as iteration counter.
 ;
 ; Input: Y = number of iterations (decrements to 0)
 ; Called from: sub_1581 (combat animations), various sound routines
 ; -----------------------------------------------------------------------------
 sub_1CF3:
-        JSR $EEB3               ; KERNAL: Scan keyboard matrix
+        JSR KERNAL_DELAY_1MS    ; $EEB3
         DEY
         BNE sub_1CF3
         RTS
@@ -573,12 +565,12 @@ sub_1CF3:
 ; -----------------------------------------------------------------------------
 ; sub_1CFA - Clear Screen Row
 ; -----------------------------------------------------------------------------
-; Fills an entire screen row with spaces ($A0) in blue color ($06).
-; Used to clear status/info lines before redrawing.
+; Fills an entire screen row with reversed spaces ($A0) in blue ($06).
+; Called on title rows 21-24. Play uses KERNAL_CLEAR_ROW instead.
 ; -----------------------------------------------------------------------------
 sub_1CFA:
-        JSR $E9F0               ; KERNAL: Get screen line address
-        JSR $EA24               ; KERNAL: Set color pointer
+        JSR KERNAL_SCREEN_ROW   ; $E9F0
+        JSR KERNAL_COLOR_ROW    ; $EA24
         LDY #$27                ; 40 characters (0-$27)
 
 L1D02:
@@ -598,9 +590,9 @@ L1D02:
 ; -----------------------------------------------------------------------------
 sub_1D0E:
         LDX #$16
-        JSR $E9FF               ; Set cursor row
+        JSR KERNAL_CLEAR_ROW    ; $E9FF
         LDY #$0A
-        JSR $E50C               ; Clear line area
+        JSR KERNAL_SET_CURSOR   ; $E50C
         LDX $0347               ; CURRENT_PLAYER (0=Eldoin, 1=Dailor)
         LDA $1D34,X             ; Get player name string offset
         TAX
@@ -632,7 +624,7 @@ sub_1D0E:
 ;   Index 1: Wiese (Meadow)      - Char $6A (variant 2)
 ;   Index 2: Fluss (River)       - Char $6B
 ;   Index 3: Wald (Forest)       - Char $6C
-;   Index 4: Ende (End-Marker)   - Char $6D
+;   Index 4: Ende (End phase)   - Char $6D
 ;   Index 5: Sumpf (Swamp)       - Char $6E
 ;   Index 6: Tor (Gate)          - Char $6F
 ;   Index 7: Gebirge (Mountains) - Char $70
@@ -654,7 +646,7 @@ sub_1D0E:
         .byte $5A, $29, $3F, $1D, $5C, $05, $44, $49, $53, $4B, $2D, $45, $52, $52, $4F, $52  ; z)?.\.disk-error
 
 ; Terrain type names (German)
-; zug\wiese\fluss\wald\ende\sumpf\tor\gebirge\pflaster\mauer\
+; wiese\fluss\wald\ende\sumpf\tor\gebirge\pflaster\mauer\
         .byte $21, $21, $5C, $9D, $2E, $20, $5A, $55, $47, $5C, $57, $49, $45, $53, $45, $5C  ; !!\.. zug\wiese\
         .byte $46, $4C, $55, $53, $53, $5C, $57, $41, $4C, $44, $5C, $45, $4E, $44, $45, $5C  ; fluss\wald\ende\
         .byte $53, $55, $4D, $50, $46, $5C, $54, $4F, $52, $5C, $47, $45, $42, $49, $52, $47  ; sumpf\tor\gebirg

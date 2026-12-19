@@ -1,33 +1,11 @@
 ; =============================================================================
-; Movement Validation and Combat Logic
-; Address range: $0A70 - $0BF2
+; Movement validation and departure costs, $0A70-$0BF2
 ; =============================================================================
-;
-; MAP BOUNDARIES:
-; The map is 80 tiles wide (X: 0-79) and 40 tiles tall (Y: 0-39).
-; Boundary checks prevent cursor from going off-map:
-;   - Left boundary: Y < 0 (handled by BMI in sub_0AA3)
-;   - Right boundary: Y >= $50 (80) (handled by CPY #$50 in sub_0ABB)
-;   - Top/Bottom: Handled by scroll routines in main loop
-;
-; PHASE-SPECIFIC BEHAVIOR:
-;   Phase 0 (Bewegungsphase): Full movement with terrain cost deduction
-;   Phase 1 (Angriffsphase): MAP SCROLLING DISABLED - cursor moves but no scroll
-;   Phase 2 (Torphase): MAP SCROLLING DISABLED - fortification mode only
-;
-; =============================================================================
-
-; -----------------------------------------------------------------------------
-; sub_0A70 - Check if Movement is Allowed in Current Phase
-; -----------------------------------------------------------------------------
-; Returns Z=1 (equal) if movement should be skipped/restricted.
-; In Angriffsphase (Phase 1) and Torphase (Phase 2), map scrolling is disabled
-; but cursor movement within the current view is allowed.
-;
-; Phase 0 (Bewegungsphase): Full movement validation with map scrolling
-; Phase 1 (Angriffsphase): Cursor moves, but map does NOT scroll (Z=1)
-; Phase 2 (Torphase): Fortification mode, map does NOT scroll (Z=1)
-; -----------------------------------------------------------------------------
+; $0A70 decides whether direction input moves a selected unit (Z=0) or
+; just the cursor (Z=1). The cursor can scroll the map in all phases.
+; $01 (white) reads as $F1 in VIC_SP0COL. Selection toggles the low bit.
+; The map is 80 x 40. Y in the left/right tests is the column index
+; within a row, not the vertical map coordinate.
 sub_0A70:
         LDA $034A               ; GAME_STATE (game phase)
         CMP #$01                ; Angriffsphase?
@@ -36,7 +14,7 @@ sub_0A70:
         BEQ L0A80               ; Yes, skip movement (Z=1)
         ; Phase 0: Check sprite color for movement state
         LDA VIC_SP0COL
-        CMP #$F1                ; Compare with movement indicator color
+        CMP #$F1                ; White idle cursor?
 
 L0A80:
         RTS
@@ -62,9 +40,9 @@ L0A96:
         JMP sub_1EE2
 
 ; -----------------------------------------------------------------------------
-; sub_0AA3 - Move Cursor Left (Joystick West)
+; sub_0AA3 - Validate a selected unit's step west
 ; -----------------------------------------------------------------------------
-; Handles unit movement to the left (Y coordinate decreases).
+; Decrement map X, held as a column offset in register Y.
 ; Flow: Phase check -> Boundary check -> Terrain validation -> Deduct cost
 ; If movement blocked or boundary hit, returns to input handler at loc_08FE.
 ; -----------------------------------------------------------------------------
@@ -72,10 +50,10 @@ sub_0AA3:
         JSR sub_0A70            ; Check if movement allowed in current phase
 
 L0AA6:
-        BEQ L0A80               ; Z=1: movement restricted, return
+        BEQ L0A80               ; Free cursor, skip unit validation
         LDX $034C               ; Load CURSOR_MAP_Y
         JSR sub_0F82            ; Get map pointer for current row
-        DEY                     ; Decrement Y (move left)
+        DEY                     ; Decrement column (map X)
         BMI L0AB6               ; If Y < 0, at left boundary - abort
         JSR sub_0B10            ; Validate terrain at destination
         BCC L0B01               ; Carry clear = allowed, deduct points
@@ -86,18 +64,18 @@ L0AB6:
         JMP loc_08FE            ; Return to main input handler (left)
 
 ; -----------------------------------------------------------------------------
-; sub_0ABB - Move Cursor Right (Joystick East)
+; sub_0ABB - Validate a selected unit's step east
 ; -----------------------------------------------------------------------------
-; Handles unit movement to the right (Y coordinate increases).
-; Checks right boundary at Y=$50 (80 tiles).
-; If movement blocked, returns to input handler at loc_0922.
+; Increment map X, held as a column offset in register Y.
+; Reject column $50. The 80 valid zero-based columns run from 0 to $4F.
+; Blocked terrain goes to loc_0922. The column limit takes L0AB6.
 ; -----------------------------------------------------------------------------
 sub_0ABB:
         JSR sub_0A70            ; Check if movement allowed in current phase
-        BEQ L0A80               ; Z=1: movement restricted, return
+        BEQ L0A80               ; Free cursor, skip unit validation
         LDX $034C               ; Load CURSOR_MAP_Y
         JSR sub_0F82            ; Get map pointer for current row
-        INY                     ; Increment Y (move right)
+        INY                     ; Increment column (map X)
         CPY #$50                ; Check right boundary (80 tiles)
         BEQ L0AB6               ; At boundary - abort
         JSR sub_0B10            ; Validate terrain at destination
@@ -107,16 +85,16 @@ sub_0ABB:
         JMP loc_0922            ; Return to main input handler (right)
 
 ; -----------------------------------------------------------------------------
-; sub_0AD5 - Move Cursor Up (Joystick North)
+; sub_0AD5 - Validate a selected unit's step north
 ; -----------------------------------------------------------------------------
-; Handles unit movement upward (X coordinate decreases).
+; Decrement map Y, held as a row number in register X.
 ; If movement blocked, returns to input handler at loc_095D.
 ; -----------------------------------------------------------------------------
 sub_0AD5:
         JSR sub_0A70            ; Check if movement allowed in current phase
-        BEQ L0A80               ; Z=1: movement restricted, return
+        BEQ L0A80               ; Free cursor, skip unit validation
         LDX $034C               ; Load CURSOR_MAP_Y
-        DEX                     ; Decrement X (move up)
+        DEX                     ; Decrement row (map Y)
         JSR sub_0F82            ; Get map pointer for new row
         JSR sub_0B10            ; Validate terrain at destination
         BCC L0B01               ; Carry clear = allowed, deduct points
@@ -125,16 +103,16 @@ sub_0AD5:
         JMP loc_095D            ; Return to main input handler (up)
 
 ; -----------------------------------------------------------------------------
-; sub_0AEB - Move Cursor Down (Joystick South)
+; sub_0AEB - Validate a selected unit's step south
 ; -----------------------------------------------------------------------------
-; Handles unit movement downward (X coordinate increases).
+; Increment map Y, held as a row number in register X.
 ; If movement blocked, returns to input handler at loc_0985.
 ; -----------------------------------------------------------------------------
 sub_0AEB:
         JSR sub_0A70            ; Check if movement allowed in current phase
-        BEQ L0AA6               ; Z=1: movement restricted, return via left handler
+        BEQ L0AA6               ; Free cursor, return via L0AA6
         LDX $034C               ; Load CURSOR_MAP_Y
-        INX                     ; Increment X (move down)
+        INX                     ; Increment row (map Y)
         JSR sub_0F82            ; Get map pointer for new row
         JSR sub_0B10            ; Validate terrain at destination
         BCC L0B01               ; Carry clear = allowed, deduct points
@@ -166,34 +144,36 @@ L0B01:
 ;
 ; INPUT:
 ;   ($B4),Y = Map pointer to destination tile
-;   $034F = ACTION_UNIT (current unit type on map, char code $74+)
+;   $034F = ACTION_UNIT (unit type + $0B, range $0B-$1A)
 ;
 ; OUTPUT:
 ;   Carry Clear (CLC): Movement allowed
 ;   Carry Set (SEC): Movement blocked
-;   $0353 = MOVE_FLAG updated
+;   $0353 = MOVE_FLAG for blocked moves and type-specific effects
 ;
 ; TERRAIN CODES:
+;   $61-$68: Fortress walls - blocked for non-fliers
 ;   $69-$6A: Wiese (Meadow) - passable
-;   $6B: Fluss (River) - special handling
+;   $6B: Fluss (River) - all types can enter
 ;   $6C: Wald (Forest) - passable with cost
-;   $6D: Ende (End-marker) - passable
+;   $6D: Ende (End phase) - passable
 ;   $6E: Sumpf (Swamp) - passable with cost
 ;   $6F: Tor (Gate) - blocked for most units
 ;   $70: Gebirge (Mountains) - blocked for most units
-;   $72-$73: Mauer (Wall) - blocked
+;   $71: Pflaster (Pavement) - passable except for ships
+;   $72-$73: Mauer (Wall) - blocked for non-fliers
 ;   >= $74: Another unit present - blocked
 ;
 ; UNIT SPECIAL CASES:
 ;   $0D (Eagle): Can pass all terrain
 ;   $14 (Bloodsucker): Can pass all terrain
-;   $0F (Warship): Special river handling
-;   $10, $19, $1A: Direct movement units
+;   $0F (Warship): River only, with sound via sub_204C
+;   $10, $19, $1A: Use L0B71 and play the movement sound at L0A81
 ;   $11, $16: Movement with sound effect
 ; -----------------------------------------------------------------------------
 sub_0B10:
         LDA ($B4),Y             ; Load destination tile char code
-        LDX $034F               ; Load ACTION_UNIT (unit type + $74)
+        LDX $034F               ; Load ACTION_UNIT (unit type + $0B)
         CPX #$0D                ; Eagle?
         BEQ L0B6A               ; Yes, special flying movement
         CPX #$14                ; Bloodsucker?
@@ -201,7 +181,7 @@ sub_0B10:
         CPX #$0F                ; Warship?
         BEQ L0B59               ; Yes, special water handling
         CMP #$69                ; Char < Wiese ($69)?
-        BCC L0B52               ; Yes, blocked (UI/border)
+        BCC L0B52               ; Yes, fortress wall
         CMP #$73                ; Wall variant 2 ($73)?
         BEQ L0B52               ; Yes, blocked
         CMP #$72                ; Wall variant 1 ($72)?
@@ -222,7 +202,7 @@ sub_0B10:
         BEQ L0B71               ; Yes, direct movement
         CPX #$19                ; Wagon Drivers?
         BEQ L0B71               ; Yes, direct movement
-        JSR sub_20A4            ; Standard movement update
+        JSR sub_20A4            ; Play standard movement sound
         CLC                     ; Allow movement
         RTS
 
@@ -238,7 +218,7 @@ L0B59:                          ; Warship special handling
         BNE L0B52               ; No, block movement
         LDX #$00
         STX $0353               ; Clear MOVE_FLAG
-        JSR sub_204C            ; Warship movement update
+        JSR sub_204C            ; Play warship movement sound
         CLC                     ; Allow movement
         RTS
 
@@ -263,8 +243,10 @@ L0B78:                          ; Movement with sound (Commanders)
 ; -----------------------------------------------------------------------------
 ; sub_0B82 - Calculate and Subtract Movement Cost
 ; -----------------------------------------------------------------------------
-; Called with decimal mode ON. Determines movement cost based on terrain
-; under unit, then subtracts from current movement points using BCD SBC.
+; $0B10 has already checked permission to enter the destination.
+; Byte 5 still holds the SOURCE terrain. A positive balance permits a
+; final step even if the cost exceeds it. $0BB4 clamps BCD underflow
+; (result >= $20) to zero. $09F2 stores destination terrain afterwards.
 ; Input: A = current movement points (on stack after PHA)
 ; Output: A = movement points after terrain cost subtracted (BCD)
 ; -----------------------------------------------------------------------------
@@ -273,10 +255,10 @@ sub_0B82:
         LDY #$05
         LDA ($F9),Y             ; Load unit[5] = terrain under unit
         TAY                     ; Y = terrain type
-        LDA $034F               ; Load unit tile code on map
+        LDA $034F               ; ACTION_UNIT (tile minus $69)
         CLD                     ; Disable decimal mode for binary arithmetic
         SEC
-        SBC #$0B                ; Convert tile to unit type index (binary SBC)
+        SBC #$0B                ; Action index to unit type (binary SBC)
         SED                     ; Re-enable decimal mode for movement calc
         TAX                     ; X = unit type index
         TYA                     ; A = terrain type

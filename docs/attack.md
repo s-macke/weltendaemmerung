@@ -1,315 +1,97 @@
-# Weltendaemmerung Attack Phase (Angriffsphase)
+# Attack phase
 
-This document describes the attack phase mechanics, combat formulas, and damage calculation.
+Each side takes one **Angriffsphase** per round. Each surviving unit can make **one successful attack** during its side's phase. The cursor can move and scroll while aiming. The unit stays in place. See the [attack listing](../disassembly/$12B1-$15CC_attack_turn.asm) and [unit statistics](units.md#unit-statistics).
 
-## Overview
-
-The Attack Phase (Angriffsphase) is Phase 1 of each round. During this phase, units can engage in combat. Unit movement is disabled - only the cursor can move to select attackers and targets.
-
-**Phase Behavior:**
-
-| Phase | Name                      | Movement         | Combat    |
-|-------|---------------------------|------------------|-----------|
-| 0     | Bewegungsphase (Movement) | Full B value     | Disabled  |
-| 1     | Angriffsphase (Attack)    | Disabled         | Enabled   |
-| 2     | Torphase (Fortification)  | Disabled         | Disabled  |
-
-## Combat Flow
+## Combat flow
 
 ```mermaid
 flowchart TD
-    A[Fire Button on Own Unit] --> B[Select Attacker<br/>Store position & type]
-    B --> C[Sprite Color = $0A<br/>Attack Mode Active]
-    C --> D[Move Cursor to Target]
-    D --> E[Fire Button on Target]
-    E --> F{Target Validation}
-
-    F -->|Not Enemy Unit| G[Cancel Attack<br/>Reset sprite color]
-    F -->|Enemy Unit| H{Range Check<br/>sub_13AE}
-
-    H -->|Out of Range| G
-    H -->|In Range| I{Special Attack?}
-
-    I -->|Structure Attack| J[Destroy Gate/Fortification]
-    I -->|Unit Attack| K[Calculate Damage]
-
-    K --> L[Apply Damage to Defense]
-    L --> M{Defense <= 0?}
-
-    M -->|No| N[Update Defense Value<br/>Combat Ends]
-    M -->|Yes| O[Unit Destroyed]
-
-    O --> P{Victory Check}
-    P -->|Eldoin Feldherr Killed| Q[Dailor Wins]
-    P -->|All Dailor Units Dead| R[Eldoin Wins]
-    P -->|Game Continues| N
+    A[Fire on a friendly unit with an attack left] --> B[Store attacker and turn cursor light red]
+    B --> C[Move cursor and fire on target]
+    C --> D{In range?}
+    D -->|No| E[Cancel without spending attack]
+    D -->|Yes| F{Eligible structure?}
+    F -->|Yes| G[Spend attack and replace with pavement]
+    F -->|No| H{Enemy unit?}
+    H -->|No| E
+    H -->|Yes| I[Spend attack and apply damage]
+    I --> J{Defense exhausted?}
+    J -->|Yes| K[Restore terrain and check victory]
+    J -->|No| L[Update defense]
 ```
 
-## Initiating an Attack (sub_12EE)
+1. The first fire at `$12EE` checks ownership via `$12D4` and reads field 3 of the unit record. If nonzero, `$1303` writes color `$0A` to `$D027`, stores one-based X/Y in `$0355–$0356`, the type in `$0357` and the record pointer in `$0358–$0359`.
+2. On the second fire the register reads back as `$FA`. `$1328` checks range, structure eligibility and enemy ownership. A failed range check or ordinary invalid target returns to the white cursor via `$13A6`. Firing on an uncovered `ENDE` corner is handled earlier at `$0ECF` and ends the phase.
+3. For a valid hit, `$1445` clears the attacker's field 3. The [phase transitions](program_flow.md#phase-sequence) set this field to one before each side's attack phase. The browser uses `hasAttacked` and displays `Act` separately from movement.
 
-When the fire button is pressed on an owned unit during attack phase:
+## Range calculation
 
-1. **Sprite Color Check**: If sprite color is not $FA (attack mode), enter attack mode
-2. **Unit Ownership Validation** (`sub_12D4`): Verify the unit belongs to current player
-3. **Store Attack Context**:
-   - `$0355` (ATTACK_SRC_X): Attacker's X coordinate
-   - `$0356` (ATTACK_SRC_Y): Attacker's Y coordinate
-   - `$0358-$0359` (ATTACKER_PTR): Pointer to attacker's unit record
-   - `$0357` (ATTACKER_TYPE): Attacker's unit type (0-15)
+`$13AE` computes the Euclidean distance, discards the fractional part and accepts equality at `$13F3–$13F5`. For integer positions and range R the following tests agree.
 
-```assembly
-; Attack mode activation
-    LDA #$0A
-    STA VIC_SP0COL          ; Set sprite to attack color
-    LDA $034B               ; CURSOR_MAP_X
-    STA $0355               ; Store as attack source X
-    LDA $034C               ; CURSOR_MAP_Y
-    STA $0356               ; Store as attack source Y
+```text
+floor(sqrt(dx² + dy²)) <= R
+dx² + dy² < (R + 1)²
 ```
 
-## Movement During Attack Phase
+The strict upper bound in the second form matters. A range-one attacker can hit all eight adjacent cells. Intervening terrain and other units do not block the shot.
 
-During the attack phase, **unit movement is disabled**. The cursor can move freely to select attackers and targets, but units cannot change position on the map.
+| R | In range (absolute X,Y difference) | Out of range |
+|--:|-----------------------------------|--------------|
+| 1 | (1,0), (1,1) | (2,0) |
+| 2 | (2,1), (2,2) | (3,0) |
+| 8 | (8,4) | (8,5) |
+| 12 | (12,4) | (13,0) |
 
-| Unit Property     | Movement Phase | Attack Phase         |
-|-------------------|----------------|----------------------|
-| B_current usage   | Movement points| Attacks remaining    |
-| Can Move          | Yes            | No                   |
-| Can Attack        | No             | Yes (once per unit)  |
+### BASIC ROM calls
 
-**How attacks-per-unit limiting works:**
+| Entry | Role in this calculation |
+|-------|--------------------------|
+| `$BC3C` | Convert the signed byte difference in A to the primary floating-point accumulator (FAC) |
+| `$BC0C` | Copy rounded FAC to the second accumulator (ARG) |
+| `$BA2B` | Multiply FAC by ARG to square the difference |
+| `$BBCA` | Save the first square in temporary storage starting at `$57` |
+| `$BA8C` | Load that first square into ARG after calculating the second |
+| `$B86A` | Add the two squares |
+| `$BF71` | Take the square root |
+| `$BC9B` | Convert the result to an integer, with low byte at `$65` |
 
-1. `sub_20D3` sets all units' `B_current` (unit[3]) to 1 when entering the attack phase
-2. Before attacking, `sub_12EE` checks if `unit[3] != 0` (line 128-129)
-3. After attacking, `sub_1445` sets `unit[3] = 0` (line 384)
-4. Any subsequent attack attempt by that unit fails the check
+The primary exponent lives at `$61`. `$13E7` reads the attacker's packed BCD range from `$1027`. The Katapult's `$12` becomes binary `$0C` before comparison. The other ranges are single digits. The [browser predicate](../web/src/game/CombatSystem.ts) uses the squared form. The original ROM calculation was checked for every absolute map offset (80 × 40). See also the [C64 ROM routine map](https://skoolkid.github.io/sk6502/c64rom/maps/all.html).
 
-The `B_current` field is repurposed during attack phase as an "attacks remaining" counter rather than movement points.
+## Damage calculation
 
-## Attack Directions
+A valid unit hit subtracts **base attack A plus a bonus of 0–4** from current defense V. `$1388` reads A from `$1047 + type`, and `$1567` adds the bonus in decimal mode. `$1396–$13A4` subtracts in BCD. Zero or an underflow result (`>= $5A` for the game's valid values) destroys the unit. There is no separate hit roll or retaliation.
 
-Unlike movement (which is orthogonal only), **attacks can be made in any direction including diagonals**.
+### Bonus sequence
 
-The game uses **Euclidean distance** for range calculation, which naturally supports diagonal targeting:
+`$1568` initially reads `$E000` with the KERNAL visible. `$156D` increments the low byte of that instruction's operand at `$1569`. The high byte stays `$E0`, so the sequence repeats after 256 unit hits. The low three bits of each byte index the table at `$1579`.
 
-```
-distance = sqrt((src_x - dest_x)² + (src_y - dest_y)²)
-```
+| Low bits as a number | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|----------------------|--:|--:|--:|--:|--:|--:|--:|--:|
+| Bonus | 0 | 1 | 1 | 2 | 2 | 3 | 3 | 4 |
 
-### Diagonal Attack Examples
+For **KERNAL 901227-03**, the first five bonuses are `3, 3, 0, 4, 2`. A Schwertträger's first attack therefore deals 4 + 3 = 7 damage, reducing a target with V = 16 to 9. The full sequence averages 361/256 ≈ 1.410 points.
 
-| Attacker | Target | Distance | Range 1 | Range 2 |
-|----------|--------|----------|---------|---------|
-| (0,0)    | (1,0)  | 1.00     | ✓       | ✓       |
-| (0,0)    | (0,1)  | 1.00     | ✓       | ✓       |
-| (0,0)    | (1,1)  | 1.41     | ✗       | ✓       |
-| (0,0)    | (2,1)  | 2.24     | ✗       | ✓       |
-| (0,0)    | (2,2)  | 2.83     | ✗       | ✗       |
+| Bonus | 0 | 1 | 2 | 3 | 4 |
+|-------|--:|--:|--:|--:|--:|
+| Hits per cycle | 81 | 68 | 44 | 47 | 16 |
 
-This means:
-- **Melee units** (range 1): Can only attack orthogonally adjacent tiles
-- **Short range units** (range 2): Can attack diagonally adjacent tiles
-- **Ranged units** (range 3+): Have circular attack zones centered on themselves
+Both players share the index. Failed attacks and structure destruction leave it unchanged. The C64 code modifies itself, so the index survives a jump back to `$080D` and is outside the [disk save](save_format.md). Different KERNAL versions may give different bonuses. The port starts each new game at index zero in the [derived 256-entry sequence](../web/src/data/damage.ts).
 
-## Range Calculation (sub_13AE)
+## Structure attacks
 
-The game uses **Euclidean distance** to determine if a target is within attack range.
+`$134C–$1361` tests the **action index** of the visible target. A unit standing on a structure hides it from direct siege attacks. A successful siege consumes the attack, turns the cell into pavement (`$71`) and skips the damage calculation.
 
-### Distance Formula
+| Visible target | Action | Eligible attackers |
+|----------------|-------:|--------------------|
+| Fortress pieces `$61–$68` and wall `$72` | 9 | Katapult (8), Lindwurm (12) |
+| Other wall `$73` | 10 | None, despite the identical `MAUER` label |
+| Closed western gate `$6F` | 6 | Katapult (8), Lindwurm (12), Rammbock (13) |
+| Eastern gate, open site or destroyed gate | — | None |
 
-```
-distance = sqrt((src_x - dest_x)² + (src_y - dest_y)²)
-```
+A gate also requires one-based X below 60 and an enabled [gate site](torphase.md). Destroying it writes `$FF` to its flag, preventing reconstruction. All three siege types can also attack enemy units.
 
-### Implementation Details
+## Unit destruction and sound
 
-The range check uses BASIC ROM floating-point routines:
+`$13FD` marks the victim's Y as `$FF`, pushes its current terrain and calls the death sound at `$2197`. `$140E` restores the screen glyph, color and map byte. `$1429–$143F` checks the [commander and Dailor count victories](victory_conditions.md).
 
-| ROM Address | Function                    |
-|-------------|-----------------------------|
-| $BC3C       | Convert signed byte to FAC  |
-| $BC0C       | Absolute value              |
-| $BA2B       | Square the value            |
-| $BBCA       | Store FAC to memory         |
-| $BA8C       | Add two floats              |
-| $B86A       | Move memory to FAC          |
-| $BF71       | Square root                 |
-| $BC9B       | Convert FAC to integer      |
-
-### Range Values by Unit Type
-
-*See [units.md](units.md#unit-statistics) for complete range (R) values per unit type.*
-
-**BCD Conversion Note**: The Catapult's range is stored as BCD $12 (decimal 12). Since the Euclidean distance calculation returns a binary integer, the code converts BCD $12 to binary $0C (both represent 12) for correct comparison. Other range values (1-8) are identical in BCD and binary, so no conversion is needed.
-
-## Damage Calculation
-
-Combat damage uses **BCD (Binary Coded Decimal)** arithmetic throughout.
-
-### Base Attack Values
-
-*See [units.md](units.md#unit-statistics) for complete attack (A) values per unit type.*
-
-### Combat Modifier (sub_1567)
-
-A pseudo-random modifier is added to the base attack value:
-
-```assembly
-sub_1567:
-    PHA
-    LDA $E000           ; Read byte from KERNAL ROM (address self-modifies)
-    AND #$07            ; Mask to 0-7
-    INC $1569           ; Increment ROM address for next call
-    TAX
-    PLA
-    CLC
-    SED                 ; Enable BCD mode
-    ADC $1579,X         ; Add modifier from table
-    CLD
-    RTS
-
-; Modifier table (indexed by ROM_byte & 7):
-    .byte $00, $01, $01, $02, $02, $03, $03, $04
-```
-
-**Modifier Distribution:**
-- 0: 12.5% chance (index 0)
-- 1: 25% chance (indices 1, 2)
-- 2: 25% chance (indices 3, 4)
-- 3: 25% chance (indices 5, 6)
-- 4: 12.5% chance (index 7)
-
-**Average modifier**: 2.0
-
-### Damage Formula
-
-```
-Final Damage = Base Attack + Random Modifier (0-4)
-```
-
-### Defense Reduction
-
-```assembly
-    LDY #$02
-    LDA ($F9),Y         ; Load defender's defense (unit[2])
-    SED                 ; Enable BCD mode
-    SEC
-    SBC $035C           ; Subtract damage
-    CLD                 ; Disable BCD mode
-    BEQ unit_destroyed  ; If result = 0, destroyed
-    CMP #$5A            ; Check for BCD underflow
-    BCS unit_destroyed  ; If underflow, destroyed
-    STA ($F9),Y         ; Store reduced defense
-```
-
-**Unit Destruction Conditions:**
-- Defense reduced to exactly 0
-- Defense underflows (BCD result >= $5A indicates negative)
-
-## Defense Values
-
-*See [units.md](units.md#unit-statistics) for complete defense (V) values per unit type.*
-
-## Special Unit Abilities
-
-### Structure Attackers
-
-Only 3 units can attack and destroy structures:
-
-| Unit Type | ATTACKER_TYPE | Can Destroy |
-|-----------|---------------|-------------|
-| Katapult  | $08 (type 8)  | Gates + Walls |
-| Lindwurm  | $0C (type 12) | Gates + Walls |
-| Rammbock  | $0D (type 13) | Gates only |
-
-**Note:** Adler (type 2, ATTACKER_TYPE $02) cannot destroy structures despite being a flying unit.
-
-**Structure targets:**
-- Index $06 = Gate (Tor, char $6F) - decrements gate counter, replaced with pavement
-- Index $09 = Wall (Mauer, char $72) - destroyed directly, replaced with pavement
-
-When these units attack a structure:
-1. For gates: Gate counter at `$4FF2,X` is decremented (disables torphase at that position)
-2. Structure is replaced with pavement ($71)
-3. No combat damage calculation occurs
-
-### Unit Type Checks
-
-```assembly
-L1328:
-    LDA $0357           ; Attacker type
-    CMP #$08            ; Katapult?
-    BEQ structure_attack ; -> can destroy gates + walls
-    CMP #$0C            ; Lindwurm?
-    BEQ structure_attack ; -> can destroy gates + walls
-    CMP #$0D            ; Rammbock?
-    BEQ gate_attack     ; -> gates only, not walls
-```
-
-## Unit Destruction (L13FD)
-
-When a unit is destroyed:
-
-```assembly
-L13FD:
-    JSR sub_20FB        ; Play destruction sound
-    LDA #$FF
-    LDY #$01
-    STA ($F9),Y         ; Mark unit as dead (Y coord = $FF)
-    LDY #$05
-    LDA ($F9),Y         ; Get original terrain
-    PHA
-    JSR sub_2197        ; Check victory conditions
-```
-
-### Map Update
-
-1. Original terrain (stored in unit[5]) is restored to map
-2. Screen character and color RAM updated
-3. Unit record marked with $FF in Y coordinate
-
-## Key Memory Addresses
-
-### Variables
-
-| Address     | Name               | Description                        |
-|-------------|--------------------|------------------------------------|
-| $0347       | CURRENT_PLAYER     | Active player (0=Eldoin, 1=Dailor) |
-| $034A       | GAME_STATE         | Current phase (0, 1, 2)            |
-| $034B       | CURSOR_MAP_X       | Cursor X position                  |
-| $034C       | CURSOR_MAP_Y       | Cursor Y position                  |
-| $034F       | ACTION_UNIT        | Unit type at cursor ($0B-$1A)      |
-| $0355       | ATTACK_SRC_X       | Attacker's X coordinate            |
-| $0356       | ATTACK_SRC_Y       | Attacker's Y coordinate            |
-| $0357       | ATTACKER_TYPE      | Attacker's unit type (0-15)        |
-| $0358-$0359 | ATTACKER_PTR       | Pointer to attacker unit record    |
-| $035C       | SAVE_LETTER        | Calculated damage value            |
-| $4FF0       | STATE_DAILOR_UNITS | Count of Dailor units remaining    |
-| $4FF2       | STATE_GATE_FLAGS   | Gate/fortification counters        |
-
-### Data Tables
-
-| Address | Size | Description |
-|---------|------|-------------|
-| $1017 | 16 | V (Defense) values per unit type |
-| $1027 | 16 | R (Range) values per unit type |
-| $1037 | 16 | B (Movement) values per unit type |
-| $1047 | 16 | A (Attack) values per unit type |
-| $1579 | 8  | Combat modifier table [0,1,1,2,2,3,3,4] |
-
-### Routines
-
-| Address | Name | Purpose |
-|---------|------|---------|
-| $12B1 | sub_12B1 | Combat system entry point |
-| $12C0 | sub_12C0 | Idle unit animation |
-| $12D4 | sub_12D4 | Check unit ownership |
-| $12EE | sub_12EE | Initiate attack / process target |
-| $1328 | L1328 | Execute attack after range check |
-| $1373 | L1373 | Calculate and apply damage |
-| $13AE | sub_13AE | Range calculation (Euclidean distance) |
-| $13FD | L13FD | Handle unit destruction |
-| $1445 | sub_1445 | Clear attacker's attack state |
-| $1456 | loc_1456 | Victory screen display |
-| $1567 | sub_1567 | Add combat modifier |
-| $2197 | sub_2197 | Check victory conditions |
+`$15AC` dispatches unit sounds through 16 little-endian addresses at `$158A–$15A9`. It writes the chosen address into the operand of the `JSR` at `$15BA`. The on-disk operand `$0457` is a placeholder. The [victory fanfare](victory_conditions.md#victory-display) uses a separate frequency table at `$1512`.

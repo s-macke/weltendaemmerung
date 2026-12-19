@@ -51,11 +51,12 @@ export class GameChrome {
 
     // Keyboard shortcut for end turn (Space)
     document.addEventListener('keydown', (e) => {
-      if (e.key === ' ' && !e.repeat) {
+      if (e.key === ' ') {
         const gameScreen = document.getElementById('app');
-        if (gameScreen && !gameScreen.classList.contains('hidden')) {
+        if (gameScreen && !gameScreen.classList.contains('hidden') &&
+            !gameScreen.classList.contains('animate-fade-out')) {
           e.preventDefault();
-          this.handleEndTurn();
+          if (!e.repeat) this.handleEndTurn();
         }
       }
     });
@@ -76,7 +77,7 @@ export class GameChrome {
   update(gameState: GameState): void {
     this.updatePlayerIndicator(gameState.currentPlayer);
     this.updatePhaseIndicators(gameState.phase);
-    this.updateTurnCounter(gameState.turnCounter);
+    this.updateTurnCounter(gameState.currentRound);
   }
 
   /**
@@ -172,7 +173,7 @@ const TERRAIN_NAMES: Record<TerrainType, string> = {
   [TerrainType.Meadow]: 'Meadow',
   [TerrainType.River]: 'River',
   [TerrainType.Forest]: 'Forest',
-  [TerrainType.End]: 'Border',
+  [TerrainType.End]: 'End phase',
   [TerrainType.Swamp]: 'Swamp',
   [TerrainType.Gate]: 'Gate',
   [TerrainType.Mountains]: 'Mountains',
@@ -224,10 +225,10 @@ export class StatusBar {
         break;
       case TerrainType.Gate:
       case TerrainType.Wall:
-        colorClass = 'text-c64-purple';
+        colorClass = 'text-c64-yellow';
         break;
       case TerrainType.Mountains:
-        colorClass = 'text-c64-dark-gray';
+        colorClass = 'text-c64-light-gray';
         break;
     }
 
@@ -240,58 +241,26 @@ export class StatusBar {
   private updateUnitInfo(gameState: GameState, cursorX: number, cursorY: number): void {
     if (!this.unitInfo || !this.unitStats) return;
 
-    // Check for unit at cursor position
-    const unit = gameState.getUnitAt({ x: cursorX, y: cursorY });
-
-    if (unit) {
-      const stats = UNIT_STATS[unit.type];
-      if (!stats) {
-        this.unitInfo.textContent = '';
-        this.unitStats.textContent = '';
-        return;
-      }
-
-      const ownerClass = unit.owner === Player.Eldoin ? 'text-eldoin' : 'text-dailor';
-
-      this.unitInfo.innerHTML = `<span class="${ownerClass}">${stats.name}</span>`;
-
-      // Show attack status during Attack phase (compact on stats line)
-      const attackStatus = gameState.phase === Phase.Attack
-        ? (unit.hasAttacked ? '<span class="text-c64-dark-gray">*</span>' : '')
-        : '';
-
-      this.unitStats.innerHTML =
-        `Rng:<span class="stat-rng">${stats.range}</span> ` +
-        `Mov:<span class="stat-mov">${unit.movement}</span>/${stats.movement} ` +
-        `Atk:<span class="stat-atk">${stats.attack}</span>${attackStatus} ` +
-        `Def:<span class="stat-def">${unit.defense}</span>/${stats.defense}`;
-    } else if (gameState.selectedUnit) {
-      // Show selected unit info even when cursor is elsewhere
-      const stats = UNIT_STATS[gameState.selectedUnit.type];
-      if (!stats) {
-        this.unitInfo.textContent = '';
-        this.unitStats.textContent = '';
-        return;
-      }
-
-      const ownerClass = gameState.selectedUnit.owner === Player.Eldoin ? 'text-eldoin' : 'text-dailor';
-
-      this.unitInfo.innerHTML = `<span class="${ownerClass}">${stats.name} (selected)</span>`;
-
-      // Show attack status during Attack phase (compact on stats line)
-      const attackStatus = gameState.phase === Phase.Attack
-        ? (gameState.selectedUnit.hasAttacked ? '<span class="text-c64-dark-gray">*</span>' : '')
-        : '';
-
-      this.unitStats.innerHTML =
-        `Rng:<span class="stat-rng">${stats.range}</span> ` +
-        `Mov:<span class="stat-mov">${gameState.selectedUnit.movement}</span>/${stats.movement} ` +
-        `Atk:<span class="stat-atk">${stats.attack}</span>${attackStatus} ` +
-        `Def:<span class="stat-def">${gameState.selectedUnit.defense}</span>/${stats.defense}`;
-    } else {
+    const hovered = gameState.getUnitAt({ x: cursorX, y: cursorY });
+    const unit = hovered ?? gameState.selectedUnit;
+    if (!unit) {
       this.unitInfo.textContent = '';
       this.unitStats.textContent = '';
+      return;
     }
+
+    const stats = UNIT_STATS[unit.type]!;
+    const ownerClass = unit.owner === Player.Eldoin ? 'text-eldoin' : 'text-dailor';
+    const name = stats.name + (hovered ? '' : ' (selected)');
+    this.unitInfo.innerHTML = `<span class="${ownerClass}">${name}</span>`;
+    const allowance = gameState.phase === Phase.Attack
+      ? `Act:<span class="stat-mov">${unit.hasAttacked ? 0 : 1}</span>/1`
+      : `Mov:<span class="stat-mov">${unit.movement}</span>/${stats.movement}`;
+
+    this.unitStats.innerHTML =
+      `Rng:<span class="stat-rng">${stats.range}</span> ${allowance} ` +
+      `Atk:<span class="stat-atk">${stats.attack}</span> ` +
+      `Def:<span class="stat-def">${unit.defense}</span>/${stats.defense}`;
   }
 
   /**
